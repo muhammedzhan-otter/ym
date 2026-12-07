@@ -27,7 +27,8 @@ import { Rig } from './solve.ts'
  * жеста, миниатюры словаря) просит кадр со своей позой, выражением и обрезкой, а готовая картинка
  * копируется в его обычный canvas. Так на странице с двадцатью миниатюрами всего один контекст WebGL.
  *
- * Модель: Microsoft Rocketbox Female_Adult_11 (MIT), подготовлена scripts/avatar-prepare.py.
+ * Модель: Microsoft Rocketbox Sports_Female_02 (MIT). Одежду и глаза перерисовывает
+ * scripts/avatar-clothes.py, для браузера модель готовит scripts/avatar-prepare.py.
  */
 
 const MODEL_URL = `${import.meta.env.BASE_URL}avatar/aigerim.glb`

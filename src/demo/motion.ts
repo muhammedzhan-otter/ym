@@ -25,6 +25,9 @@ export interface Pose {
   rot: [number, number, number]
   alpha: number
   touch: number
+  /** Откуда поза: ключи жеста и момент на круге. 3D-Айгерим по ним заранее выводит локоть. */
+  keys?: Key[]
+  time?: number
 }
 
 /** Касание между ключами. Если рука переходит от одного касания к другому (лоб → подбородок),
@@ -38,7 +41,7 @@ function touchAt(a: Key, b: Key, k: number): number {
 
 export function poseAt(keys: Key[], shapes: V3[][], time: number): Pose {
   const total = keys[keys.length - 1].t
-  const t = time % total
+  const t = ((time % total) + total) % total
   let i = 0
   while (i < keys.length - 2 && keys[i + 1].t <= t) i++
   const a = keys[i]
@@ -52,6 +55,8 @@ export function poseAt(keys: Key[], shapes: V3[][], time: number): Pose {
     rot: [mix(ra[0], rb[0], k), mix(ra[1], rb[1], k), mix(ra[2], rb[2], k)],
     alpha: mix(a.alpha ?? 1, b.alpha ?? 1, k),
     touch: touchAt(a, b, k),
+    keys,
+    time: t,
   }
 }
 

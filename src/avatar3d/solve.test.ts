@@ -1,4 +1,4 @@
-import { Bone, Matrix4, Object3D, Quaternion, Vector3 } from 'three'
+import { Bone, Euler, Matrix4, Object3D, Quaternion, Vector3 } from 'three'
 import { describe, expect, it } from 'vitest'
 import glb from '../../public/avatar/aigerim.glb?inline'
 import { handPoints, type V3 } from '../demo/handModel.ts'
@@ -8,7 +8,7 @@ import { handFrame } from '../demo/synth.ts'
 import { ALL_SIGNS, SIGNS, type SignId } from '../signs/catalog.ts'
 import { SignRecognizer } from '../signs/recognizer.ts'
 import { FeatureExtractor } from '../vision/features.ts'
-import { boneName, frameOf, MODEL_FRAME, Rig, rotMatrix } from './solve.ts'
+import { boneName, frameOf, MODEL_FRAME, Rig, rotMatrix, setWorldQ } from './solve.ts'
 
 /*
  * 3D-Айгерим ставит руку по тем же ключевым кадрам, что и рисованная. Проверяем, что кисть
@@ -106,6 +106,97 @@ describe('3D-Айгерим ставит кисть точно', () => {
       })
     }
     expect(far).toEqual([])
+  })
+})
+
+describe('3D-Айгерим: руки не проходят сквозь тело', () => {
+  for (const id of ALL_SIGNS) {
+    it(`«${SIGNS[id].word}»: плечо и предплечье снаружи, локоть без рывков`, () => {
+      const keys = DEMOS[id].keys
+      const sh = shapes(id)
+      let upper = -1, fore = -1, right = -1, jerk = 0
+      let prevE: Vector3 | null = null
+      let prevW: Vector3 | null = null
+      for (let i = 0; i / 30 < keys.at(-1)!.t; i++) {
+        rig.reset()
+        rig.update()
+        rig.pose(poseAt(keys, sh, i / 30))
+        const d = rig.depth('L')
+        upper = Math.max(upper, d.upper)
+        fore = Math.max(fore, d.fore)
+        const r = rig.depth('R')
+        right = Math.max(right, r.upper, r.fore, r.hand)
+        const E = rig.arms.L.fore.getWorldPosition(new Vector3())
+        const W = rig.arms.L.hand.getWorldPosition(new Vector3())
+        // Рывок: за кадр локоть сдвинулся заметно больше, чем запястье.
+        if (prevE && prevW) jerk = Math.max(jerk, E.distanceTo(prevE) - 1.5 * W.distanceTo(prevW))
+        prevE = E
+        prevW = W
+      }
+      // Плечо изнутри прижимается к боку, предплечье при касании лежит на груди: до сантиметра.
+      expect(upper, 'плечо в теле, м').toBeLessThan(0.01)
+      expect(fore, 'предплечье в теле, м').toBeLessThan(0.01)
+      expect(right, 'опущенная правая рука в теле, м').toBeLessThan(0)
+      expect(jerk, 'лишний сдвиг локтя за кадр, м').toBeLessThan(0.025)
+    })
+  }
+})
+
+/** Повернуть кость вокруг осей мира на градусы, как мимика (face.ts). */
+function turn(b: Object3D, pitch: number, yaw: number, roll: number) {
+  b.parent!.updateMatrixWorld(true)
+  const q = b.getWorldQuaternion(new Quaternion())
+  const r = new Euler((pitch * Math.PI) / 180, (yaw * Math.PI) / 180, (roll * Math.PI) / 180, 'YXZ')
+  setWorldQ(b, q.premultiply(new Quaternion().setFromEuler(r)))
+}
+
+describe('3D-Айгерим кивает, слушает и дышит, а кисть не уходит в лицо и грудь', () => {
+  it('кисть у лица идёт за головой, кисть на груди за грудью', () => {
+    const off: string[] = []
+    let face = 0, chest = 0
+    const head = rig.bone('Bip01 Head')
+    const spine = rig.bone('Bip01 Spine2')
+    for (const id of ALL_SIGNS) {
+      const sh = shapes(id)
+      DEMOS[id].keys.forEach((k, i) => {
+        if ((k.touch ?? 0) < 1) return
+        const pose = poseAt(DEMOS[id].keys, sh, k.t + 1e-6)
+        rig.reset()
+        rig.update()
+        rig.pose(pose)
+        const L0 = rig.landmarks('L')
+        const rest = head.matrixWorld.clone()
+        const restC = spine.matrixWorld.clone()
+        // Где кисть касается: лицо выше подбородка, грудь ниже шеи.
+        let gap = Infinity, y = 0
+        for (const p of L0) {
+          const s = rig.surface.at(p.x, p.y)
+          if (Number.isFinite(s) && p.z - s < gap) {
+            gap = p.z - s
+            y = p.y
+          }
+        }
+        const onFace = y > rig.chinY - 0.005
+        if (!onFace && y > rig.chinY - 0.035) return
+        // Вдох и покачивание корпуса, середина кивка (11°) и наклон головы при слушании.
+        rig.reset()
+        rig.update()
+        turn(spine, -0.6, 1, 0.5)
+        turn(rig.bone('Bip01 Neck'), (11 + 2.5) * 0.35, 0, 5.5 * 0.35)
+        turn(head, (11 + 2.5) * 0.65, 0, 5.5 * 0.65)
+        rig.update()
+        rig.pose(pose)
+        // Точки кисти обратно в исходную позу той части тела, которой она касается.
+        const back = (onFace ? rest : restC).clone().multiply((onFace ? head : spine).matrixWorld.clone().invert())
+        const err = Math.max(...rig.landmarks('L').map((p, j) => p.clone().applyMatrix4(back).distanceTo(L0[j])))
+        if (onFace) face++
+        else chest++
+        if (err > 0.004) off.push(`${id} ключ ${i} (${onFace ? 'лицо' : 'грудь'}): ${(err * 100).toFixed(1)} см`)
+      })
+    }
+    expect(off).toEqual([])
+    expect(face, 'касаний лица').toBeGreaterThan(5)
+    expect(chest, 'касаний груди').toBeGreaterThan(3)
   })
 })
 

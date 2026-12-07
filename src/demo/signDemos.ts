@@ -245,8 +245,8 @@ export const DEMOS: Record<SignId, Demo> = {
   ponimat: {
     keys: [
       { t: 0, shape: SHAPES.rest, pos: REST, rot: [0, 180, -25] },
-      { t: 0.55, shape: SHAPES.index, pos: [0.42, 0.36], rot: [0, 180, -25], touch: 1 },
-      { t: 2.0, shape: SHAPES.index, pos: [0.42, 0.36], rot: [0, 180, -25], touch: 1 },
+      { t: 0.55, shape: SHAPES.index, pos: [0.42, 0.36], rot: [25, 180, -25], touch: 1 },
+      { t: 2.0, shape: SHAPES.index, pos: [0.42, 0.36], rot: [25, 180, -25], touch: 1 },
       { t: 2.5, shape: SHAPES.rest, pos: REST, rot: [0, 180, -25] },
       { t: 3.0, shape: SHAPES.rest, pos: REST, rot: [0, 180, -25] },
     ],

@@ -230,6 +230,9 @@ export class SignDemo {
         time = 0
       }
       pose = poseAt(DEMOS[this.sign].keys, this.shapes, time)
+      // Стоп-кадру (миниатюре) путь локтя по всему жесту не нужен: на удержании поза та же,
+      // а словарь с двадцатью миниатюрами открывается без задержки.
+      if (this.frozen !== null) pose.keys = undefined
     }
     if (is3d && this.stage && this.expr) {
       this.drawnAt = now

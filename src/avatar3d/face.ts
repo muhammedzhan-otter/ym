@@ -23,7 +23,8 @@ export class Expression {
 
   update(fig: Avatar, now: number) {
     const target = {
-      smile: fig.mood === 'happy' ? 1 : fig.mood === 'sad' ? 0 : 0.2,
+      // Слушает: тёплая полуулыбка, а не поднятые брови (с ними лицо выглядело испуганным).
+      smile: fig.mood === 'happy' ? 1 : fig.mood === 'sad' ? 0 : fig.listening ? 0.38 : 0.22,
       frown: fig.mood === 'sad' ? 1 : 0,
       brow: fig.listening ? 1 : 0,
       tilt: fig.listening ? 1 : 0,
@@ -61,14 +62,14 @@ put('нңл', 8)
 put('р', 9)
 const VOWELS = new Set([10, 11, 12, 13, 14])
 /** Насколько открывается челюсть на гласной поверх виземы. */
-const JAW: Record<number, number> = { 10: 0.1, 11: 0.05, 12: 0.02, 13: 0.07, 14: 0.02 }
+const JAW: Record<number, number> = { 10: 0.07, 11: 0.04, 12: 0.015, 13: 0.05, 14: 0.015 }
 /** Губы вперёд на «о» и «у»: у виземы модели они почти не видны. */
 const ROUND: Record<number, [string, number][]> = {
   13: [['AK_32', 0.35]],
   14: [['AK_38', 0.5], ['AK_32', 0.2]],
 }
 /** Радиус глазного яблока модели (метры): центр в кости глаза. */
-const EYE_R = 0.0149
+const EYE_R = 0.0147
 /** Откуда «светит» блик в глазах: чуть справа сверху спереди, как софтбокс у фотографа.
  * Настоящий основной свет выше, и его блик прятался бы под веком. */
 const GLINT_LIGHT = new Vector3(0.3, 0.28, 1).normalize()
@@ -225,8 +226,11 @@ export class Face {
     const nod = (now - fig.nodAt) / 550
     if (nod >= 0 && nod < 1) pitch += 11 * Math.sin(Math.PI * nod) * (1 - 0.35 * nod)
 
-    // Грудь при вдохе чуть раскрывается.
-    this.turn(this.spine, -0.6 * breath, 0, 0)
+    // Грудь при вдохе чуть раскрывается; корпус еле заметно переносит вес, как у живого человека,
+    // который стоит и не замирает.
+    const swayYaw = (0.7 * Math.sin((2 * Math.PI * t) / 8.7 + 0.4) + 0.3 * Math.sin((2 * Math.PI * t) / 3.9)) * idle
+    const swayRoll = 0.5 * Math.sin((2 * Math.PI * t) / 11.3 + 2.1) * idle
+    this.turn(this.spine, -0.6 * breath, swayYaw, swayRoll)
     // Шея берёт треть поворота, голова остальное.
     this.turn(this.neck, pitch * 0.35, yaw * 0.35, roll * 0.35)
     this.turn(this.head, pitch * 0.65, yaw * 0.65, roll * 0.65)
@@ -287,22 +291,23 @@ export class Face {
     set('AK_48', smile * 0.3)
     set('AK_49', smile * 0.3)
     set('AK_25', smile * 0.04)
-    // Грусть: уголки рта вниз, брови домиком, губы поджаты.
-    set('AK_30', expr.frown * 0.8)
-    set('AK_31', expr.frown * 0.8)
-    set('AK_03', expr.frown * 0.9 + expr.brow * 0.3)
-    set('AK_36', expr.frown * 0.3)
-    set('AK_37', expr.frown * 0.3)
-    set('AK_40', expr.frown * 0.15)
-    set('AK_04', expr.brow * 0.4)
-    set('AK_05', expr.brow * 0.4)
+    // Грусть мягкая, сочувствие, а не горе: уголки рта чуть вниз, брови слегка домиком.
+    set('AK_30', expr.frown * 0.55)
+    set('AK_31', expr.frown * 0.55)
+    set('AK_03', expr.frown * 0.5 + expr.brow * 0.12)
+    set('AK_36', expr.frown * 0.25)
+    set('AK_37', expr.frown * 0.25)
+    set('AK_40', expr.frown * 0.1)
+    // Слушает: взгляд внимательный, глаза чуть прищурены.
+    set('AK_19', expr.brow * 0.12)
+    set('AK_20', expr.brow * 0.12)
 
     // Веки чуть опущены и прищур еле заметен: с широко открытыми глазами взгляд выглядит испуганным.
     const blink = idle ? blinkAt(t) : 0
-    set('AK_09', 0.1 + 0.9 * blink)
-    set('AK_10', 0.1 + 0.9 * blink)
-    set('AK_19', 0.12)
-    set('AK_20', 0.12)
+    set('AK_09', 0.15 + 0.85 * blink)
+    set('AK_10', 0.15 + 0.85 * blink)
+    set('AK_19', 0.15)
+    set('AK_20', 0.15)
 
     if (expr.talk > 0.01) {
       let weights: Map<number, number>
@@ -317,7 +322,7 @@ export class Face {
       }
       let jaw = 0
       for (const [vis, w] of weights) {
-        set(`VI${vis}`, w * 0.62 * expr.talk)
+        set(`VI${vis}`, w * 0.5 * expr.talk)
         jaw += (JAW[vis] ?? 0) * w
         for (const [key, k] of ROUND[vis] ?? []) set(key, k * w * expr.talk)
       }

@@ -1,11 +1,14 @@
-"""Подготовка Rocketbox Female_Adult_11 для браузера.
+"""Подготовка аватара Rocketbox для браузера (сейчас Sports_Female_02, текстуры f013).
 
 blender -b --python prepare.py -- FBX TEXDIR WORKDIR OUT [preview]
 
 1. Импорт FBX с мимикой, разворот лицом к -Y (в glTF это +Z, к камере), масштаб в метрах.
 2. Материалы: цвет, рельеф, шероховатость (из карты бликов), прозрачность волос и ресниц.
+   Свои текстуры из WORKDIR (одежда из avatar-clothes.py) важнее исходных. Часы с запястья удаляются.
+   Подвёрнутая кромка майки (вырез, бретели, проймы) получает нормаль гладкой поверхности вокруг.
 3. Лишние ключи формы удаляются, остаются артикуляция губ и мимика ARKit.
-4. preview: кадры лица и кисти в Blender. Иначе экспорт GLB и rig.json (кончики пальцев, рельеф тела).
+4. preview: кадры лица и кисти в Blender. Иначе экспорт GLB и rig.json: кончики пальцев, рельеф тела,
+   карта расстояний до головы и туловища (без рук и волос) и толщина плеча и предплечья.
 """
 import bpy, bmesh, sys, os, math, json
 from mathutils import Vector, Matrix
@@ -14,12 +17,47 @@ from mathutils.bvhtree import BVHTree
 argv = sys.argv[sys.argv.index('--') + 1:]
 FBX, TEX, WORK, OUT = argv[:4]
 MODE = argv[4] if len(argv) > 4 else 'export'
+# Префикс текстур модели: f011, f013 …
+PRE = next(f for f in os.listdir(TEX) if f.endswith('_body_color.tga')).split('_')[0]
+print('PREFIX', PRE)
+
+
+def tex(name):
+    # Своя версия текстуры (например, одежда с рукавами) лежит в WORK и важнее исходной.
+    for ext in ('png', 'tga'):
+        for d in (WORK, TEX):
+            p = f'{d}/{PRE}_{name}.{ext}'
+            if os.path.exists(p):
+                return p
+    raise FileNotFoundError(name)
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.import_scene.fbx(filepath=FBX, use_anim=False)
 arm = next(o for o in bpy.data.objects if o.type == 'ARMATURE')
 mesh = next(o for o in bpy.data.objects if o.type == 'MESH')
 print('ARM', arm.location[:], arm.rotation_euler[:], arm.scale[:])
+
+# Часы на запястье (их остров внизу посередине текстуры тела) отвлекают от формы кисти: убираем.
+bm = bmesh.new()
+bm.from_mesh(mesh.data)
+uvl = bm.loops.layers.uv.active
+body_i = next(i for i, m in enumerate(mesh.data.materials) if m.name.endswith('_body'))
+watch = []
+for f in bm.faces:
+    if f.material_index != body_i:
+        continue
+    cu = sum(l[uvl].uv.x for l in f.loops) / len(f.loops)
+    cv = sum(l[uvl].uv.y for l in f.loops) / len(f.loops)
+    # Только у самого запястья: у других моделей там может быть одежда.
+    near = min(min((mesh.matrix_world @ v.co - arm.matrix_world @ arm.data.bones[f'Bip01 {s} Hand'].head_local).length for s in 'LR') for v in f.verts)
+    if 0.31 < cu < 0.62 and cv < 0.15 and near < 0.08 * max(mesh.dimensions):
+        watch.append(f)
+zs_w = [(mesh.matrix_world @ v.co).z for f in watch for v in f.verts]
+print('WATCH faces', len(watch), 'z', min(zs_w, default=0), max(zs_w, default=0))
+bmesh.ops.delete(bm, geom=watch, context='FACES')
+bm.to_mesh(mesh.data)
+bm.free()
+mesh.data.update()
 print('MESH', mesh.location[:], mesh.rotation_euler[:], mesh.scale[:])
 
 
@@ -62,6 +100,56 @@ bpy.ops.object.transform_apply(location=True, rotation=False, scale=False)
 bpy.context.view_layer.update()
 print('NOSE', head_w('Bip01 MNose')[:], 'HEAD', head_w('Bip01 Head')[:])
 print('L UpperArm', head_w('Bip01 L UpperArm')[:], 'R UpperArm', head_w('Bip01 R UpperArm')[:])
+
+# ---------- кромка майки ----------
+# Майка смоделирована с подвёрнутой кромкой: у выреза, бретелей и пройм поверхность загибается
+# валиком в пару миллиметров, нормали там смотрят вверх и назад. На однотонной кофте это читалось
+# бы светлой линией выреза. В таких вершинах нормаль берём у гладкой поверхности вокруг (3 см).
+# Только туловище (без рук) и только тело: шов шеи с головой не трогаем.
+from mathutils.kdtree import KDTree
+me = mesh.data
+bi, hi = me.materials.find(f'{PRE}_body'), me.materials.find(f'{PRE}_head')
+cn = [c.vector.copy() for c in me.corner_normals]
+vloops = [[] for _ in me.vertices]
+vmats = [set() for _ in me.vertices]
+for poly in me.polygons:
+    for li in poly.loop_indices:
+        vi = me.loops[li].vertex_index
+        vloops[vi].append(li)
+        vmats[vi].add(poly.material_index)
+vn = [sum((cn[l] for l in ls), Vector()).normalized() if ls else Vector((0, 0, 1)) for ls in vloops]
+head_vs = {me.loops[li].vertex_index for poly in me.polygons if poly.material_index == hi for li in poly.loop_indices}
+kd = KDTree(len(head_vs))
+for vi in head_vs:
+    kd.insert(me.vertices[vi].co, vi)
+kd.balance()
+sh = head_w('Bip01 L UpperArm')
+torso = [vi for vi, ls in enumerate(vloops)
+         if ls and vmats[vi] == {bi} and sh.z - 0.2 < me.vertices[vi].co.z < sh.z + 0.16
+         and abs(me.vertices[vi].co.x) < abs(sh.x) + 0.01 and kd.find(me.vertices[vi].co)[2] > 2e-3]
+yc = sum(me.vertices[vi].co.y for vi in torso) / len(torso)
+kdt = KDTree(len(torso))
+for vi in torso:
+    kdt.insert(me.vertices[vi].co, vi)
+kdt.balance()
+hem = 0
+for vi in torso:
+    co = me.vertices[vi].co
+    out = Vector((co.x, co.y - yc, 0)).normalized()
+    ref = Vector()
+    for _, u, _ in kdt.find_range(co, 0.03):
+        if vn[u].dot(out) > -0.2:
+            ref += vn[u]
+    if ref.length < 1e-6:
+        continue
+    ref.normalize()
+    creased = max(cn[vloops[vi][0]].angle(cn[l]) for l in vloops[vi]) > math.radians(8)
+    if creased or vn[vi].angle(ref) > math.radians(25):
+        for l in vloops[vi]:
+            cn[l] = ref
+        hem += 1
+me.normals_split_custom_set(cn)
+print('HEM verts', hem, 'of', len(torso))
 
 # ---------- материалы ----------
 def img(path, non_color=False):
@@ -106,11 +194,11 @@ def setup(mat, color, normal=None, rough=None, alpha=False):
 for m in mesh.data.materials:
     n = m.name
     if n.endswith('_body'):
-        setup(m, f'{TEX}/f011_body_color.tga', f'{TEX}/f011_body_normal.tga', f'{WORK}/f011_body_rough.png')
+        setup(m, tex('body_color'), tex('body_normal'), tex('body_rough'))
     elif n.endswith('_head'):
-        setup(m, f'{TEX}/f011_head_color.tga', f'{TEX}/f011_head_normal.tga', f'{WORK}/f011_head_rough.png')
+        setup(m, tex('head_color'), tex('head_normal'), tex('head_rough'))
     elif n.endswith('_opacity'):
-        setup(m, f'{TEX}/f011_opacity_color.tga', alpha=True)
+        setup(m, tex('opacity_color'), alpha=True)
     print('MATERIAL', n)
 
 # ---------- ключи формы ----------
@@ -265,6 +353,72 @@ for j in range(ny):
     depth.append(row)
 rig['depth'] = {'x0': x0, 'yTop': round(y1, 5), 'step': STEP, 'nx': nx, 'ny': ny, 'z': depth}
 bm.free()
+
+# ---------- объём тела без рук: расстояние до кожи со знаком (внутри < 0) ----------
+# Нужен, чтобы плечо, предплечье и кисть не проходили сквозь грудь, живот и бёдра.
+# Внутри или снаружи решает обобщённое число оборотов (у сетки без рук дыры у плеч).
+import numpy as np, base64
+bm = bmesh.new()
+bm.from_mesh(mesh.data)
+bm.transform(mesh.matrix_world)
+mats = mesh.data.materials
+kill = [f for f in bm.faces if any(armish(v) for v in f.verts) or mats[f.material_index].name.endswith('_opacity')]
+bmesh.ops.delete(bm, geom=kill, context='FACES_ONLY')
+bmesh.ops.triangulate(bm, faces=bm.faces[:])
+tree = BVHTree.FromBMesh(bm)
+tris = np.array([[tuple(v.co) for v in f.verts] for f in bm.faces], dtype=np.float64)
+print('SDF tris', len(tris))
+SD = 0.02
+gx0, gx1 = -0.30, 0.30
+gy0, gy1 = 0.70, 1.74   # glTF y (вверх)
+gz0, gz1 = -0.20, 0.22  # glTF z (к зрителю)
+gnx = int(round((gx1 - gx0) / SD)) + 1
+gny = int(round((gy1 - gy0) / SD)) + 1
+gnz = int(round((gz1 - gz0) / SD)) + 1
+pts = []
+for k in range(gnz):
+    for j in range(gny):
+        for i in range(gnx):
+            # glTF (x, y, z) → Blender (x, -z, y)
+            pts.append((gx0 + i * SD, -(gz0 + k * SD), gy0 + j * SD))
+pts = np.array(pts)
+
+
+def winding(p):
+    a = tris[None, :, 0, :] - p[:, None, :]
+    b = tris[None, :, 1, :] - p[:, None, :]
+    c = tris[None, :, 2, :] - p[:, None, :]
+    la, lb, lc = (np.linalg.norm(x, axis=2) for x in (a, b, c))
+    num = np.einsum('ijk,ijk->ij', a, np.cross(b, c))
+    den = la * lb * lc + np.einsum('ijk,ijk->ij', a, b) * lc + np.einsum('ijk,ijk->ij', a, c) * lb + np.einsum('ijk,ijk->ij', b, c) * la
+    return (2 * np.arctan2(num, den)).sum(1) / (4 * math.pi)
+
+
+wn = np.concatenate([winding(pts[i:i + 400]) for i in range(0, len(pts), 400)])
+dist = np.array([tree.find_nearest(Vector(p))[3] for p in pts])
+sdf = np.where(wn > 0.5, -dist, dist)
+c = Vector((0, -0.05, nose_tip.z - 0.30))
+print('SDF chest wn', winding(np.array([tuple(c)]))[0], 'inside', int((wn > 0.5).sum()), 'of', len(pts))
+q = np.clip(np.round(sdf / 0.0025), -127, 127).astype(np.int8)
+rig['body'] = {'x0': gx0, 'y0': gy0, 'z0': gz0, 'step': SD, 'nx': gnx, 'ny': gny, 'nz': gnz, 'unit': 0.0025,
+               'sdf': base64.b64encode(q.tobytes()).decode()}
+bm.free()
+
+# Толщина руки: средний радиус плеча и предплечья у локтя и у запястья (как у капсул).
+radii = {}
+for seg, a_name, b_name in (('upper', 'UpperArm', 'Forearm'), ('fore', 'Forearm', 'Hand')):
+    A = head_w(f'Bip01 L {a_name}')
+    B = head_w(f'Bip01 L {b_name}')
+    ax = (B - A).normalized()
+    ln = (B - A).length
+    bins = [[] for _ in range(4)]
+    for v in verts_of(f'Bip01 L {a_name}', 0.6):
+        t = (v - A).dot(ax) / ln
+        if 0 <= t < 1:
+            bins[min(3, int(t * 4))].append(((v - A) - ax * (v - A).dot(ax)).length)
+    radii[seg] = [round(float(np.median(b)), 4) if b else None for b in bins]
+rig['armRadius'] = radii
+print('ARM RADII', radii)
 
 os.makedirs(OUT, exist_ok=True)
 json.dump(rig, open(f'{OUT}/rig.json', 'w'))

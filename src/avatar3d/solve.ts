@@ -1,6 +1,7 @@
 import { Bone, Matrix4, Object3D, Quaternion, Vector3 } from 'three'
 import { handPoints, SHAPES, type V3 } from '../demo/handModel.ts'
-import { rotate, type Pose } from '../demo/motion.ts'
+import { poseAt, rotate, type Pose } from '../demo/motion.ts'
+import type { Key } from '../demo/signDemos.ts'
 import rigData from './rig.json'
 
 /*
@@ -11,12 +12,21 @@ import rigData from './rig.json'
  *
  * Рука ставится так:
  * 1. Запястье в точку pos, глубина по рельефу тела (касание лица и груди) или перед грудью.
- * 2. Плечо и локоть: две кости, локоть смотрит вниз, наружу и чуть назад, сгиб в плоскости шарнира локтя.
+ * 2. Плечо и локоть: две кости, сгиб в плоскости шарнира локтя. Локоть смотрит вниз, наружу и чуть
+ *    назад, и чем выше кисть, тем больше наружу.
  * 3. Кисть: оси «пальцы, поперёк ладони, нормаль ладони» совпадают с осями модели кисти,
  *    повёрнутыми на rot. Часть поворота вокруг предплечья берёт само предплечье, как в жизни.
  * 4. Каждая фаланга смотрит туда же, куда фаланга модели кисти. В колечке и щепоти
  *    большой палец дотягивается до указательного.
  * 5. Если кисть или пальцы ушли внутрь лица или груди, рука отодвигается вперёд до касания.
+ * 6. Плечо и предплечье не уходят в тело: глубина берётся по карте расстояний до головы и туловища
+ *    (rig.json body). Если рука в теле, локоть поворачивается наружу и вперёд вокруг оси «плечо,
+ *    запястье» до первого угла, где рука снаружи. Если и этого мало (кисть у самой груди),
+ *    запястье чуть выходит вперёд. Путь локтя на весь жест считается заранее и сглаживается,
+ *    поэтому локоть отходит загодя и без рывков.
+ * 7. Голову и грудь двигают дыхание, покачивание, наклон при слушании и кивок. Кисть, которая
+ *    касается лица или груди, идёт вместе с ними: палец у виска остаётся у виска, когда Айгерим
+ *    кивает, а ладонь на груди поднимается на вдохе.
  */
 
 type Side = 'L' | 'R'
@@ -27,8 +37,63 @@ interface RigJson {
   noseTip: [number, number, number]
   joints: Record<string, [number, number, number]>
   depth: { x0: number; yTop: number; step: number; nx: number; ny: number; z: (number | null)[][] }
+  /** Голова и туловище без рук: расстояние до кожи со знаком на сетке, int8 в base64. */
+  body: { x0: number; y0: number; z0: number; step: number; nx: number; ny: number; nz: number; unit: number; sdf: string }
+  /** Радиус руки модели у четырёх участков плеча и предплечья (от сустава к концу). */
+  armRadius: { upper: (number | null)[]; fore: (number | null)[] }
 }
 const RIG = rigData as unknown as RigJson
+
+/** Голова и туловище без рук: расстояние до кожи со знаком (внутри меньше нуля), метры. */
+export class Body {
+  private readonly d: Float32Array
+  private readonly g: RigJson['body']
+
+  constructor(g: RigJson['body']) {
+    this.g = g
+    const raw = atob(g.sdf)
+    this.d = new Float32Array(raw.length)
+    for (let i = 0; i < raw.length; i++) {
+      const v = raw.charCodeAt(i)
+      this.d[i] = (v > 127 ? v - 256 : v) * g.unit
+    }
+  }
+
+  /** Трилинейно по сетке 2 см; вне сетки тела нет. */
+  at(x: number, y: number, z: number): number {
+    const g = this.g
+    const fx = (x - g.x0) / g.step
+    const fy = (y - g.y0) / g.step
+    const fz = (z - g.z0) / g.step
+    if (fx < 0 || fy < 0 || fz < 0 || fx > g.nx - 1 || fy > g.ny - 1 || fz > g.nz - 1) return 1
+    const i = Math.min(g.nx - 2, Math.floor(fx))
+    const j = Math.min(g.ny - 2, Math.floor(fy))
+    const k = Math.min(g.nz - 2, Math.floor(fz))
+    const u = fx - i, v = fy - j, w = fz - k
+    const sy = g.nx, sz = g.nx * g.ny
+    const o = k * sz + j * sy + i
+    const d = this.d
+    const c00 = d[o] + (d[o + 1] - d[o]) * u
+    const c10 = d[o + sy] + (d[o + sy + 1] - d[o + sy]) * u
+    const c01 = d[o + sz] + (d[o + sz + 1] - d[o + sz]) * u
+    const c11 = d[o + sz + sy] + (d[o + sz + sy + 1] - d[o + sz + sy]) * u
+    const c0 = c00 + (c10 - c00) * v
+    const c1 = c01 + (c11 - c01) * v
+    return c0 + (c1 - c0) * w
+  }
+
+  atV(p: Vector3): number {
+    return this.at(p.x, p.y, p.z)
+  }
+}
+
+/** Радиус руки на доле t участка (0 у сустава, 1 у следующего). */
+function radiusAt(r: (number | null)[], t: number): number {
+  const v = r.map((x, i) => x ?? r[i - 1] ?? r[i + 1] ?? 0.03)
+  const f = Math.min(v.length - 1, Math.max(0, t * v.length - 0.5))
+  const i = Math.min(v.length - 2, Math.floor(f))
+  return v[i] + (v[i + 1] - v[i]) * (f - i)
+}
 
 /** Имя кости как у three.js: пробелы заменены подчёркиванием. */
 export const boneName = (n: string) => n.replace(/\s/g, '_').replace(/[[\].:/]/g, '')
@@ -154,6 +219,13 @@ const GAP_FREE = 0.15
 const MARGIN = 0.003
 /** Сколько поворота кисти вокруг предплечья берёт само предплечье. */
 const FORE_TWIST = 0.6
+/** Плечо изнутри прижимается к боку: столько капсуле плеча можно зайти в бок (метры). */
+const UPPER_SLACK = 0.008
+/** Предплечье идёт перед телом с таким запасом (метры). */
+const FORE_GAP = 0.004
+const DEG = Math.PI / 180
+/** Ближе этого запястье к плечевому суставу не подходит (метры). */
+const FOLD = 0.11
 
 const _q = new Quaternion()
 const _q2 = new Quaternion()
@@ -185,9 +257,17 @@ export class Rig {
   readonly nose: Vector3
   readonly sw: number
   readonly surface = new Surface(RIG.depth)
+  readonly body = new Body(RIG.body)
   /** Грудь по центру: от неё считается «перед грудью». */
   readonly chestZ: number
+  /** Низ подбородка (y): выше кисть касается лица, ниже шеи и груди. */
+  readonly chinY: number
   private readonly root: Object3D
+  /** Голова и грудь и их мировые матрицы в исходной позе: насколько их сдвинули к кадру. */
+  private readonly head: Bone
+  private readonly headRest = new Matrix4()
+  private readonly chest: Bone
+  private readonly chestRest = new Matrix4()
 
   constructor(root: Object3D) {
     this.root = root
@@ -205,6 +285,20 @@ export class Rig {
     this.sw = lu.distanceTo(ru)
     this.arms = { L: this.armRig('L'), R: this.armRig('R') }
     this.chestZ = this.surface.at(this.nose.x, this.nose.y - 0.9 * this.sw)
+    this.head = this.bone('Bip01 Head')
+    this.headRest.copy(this.head.matrixWorld)
+    this.chest = this.bone('Bip01 Spine2')
+    this.chestRest.copy(this.chest.matrixWorld)
+    // Подбородок: ниже носа рельеф лица сильнее всего уходит назад к шее.
+    let drop = 0
+    this.chinY = this.nose.y - 0.07
+    for (let y = this.nose.y - 0.03; y > this.nose.y - 0.15; y -= 0.002) {
+      const d = this.surface.at(this.nose.x, y) - this.surface.at(this.nose.x, y - 0.01)
+      if (d > drop) {
+        drop = d
+        this.chinY = y - 0.005
+      }
+    }
   }
 
   bone(n: string): Bone {
@@ -288,6 +382,139 @@ export class Rig {
       this.rest(this.arms.L)
       return
     }
+    // Локоть идёт по заранее рассчитанному плавному пути жеста.
+    const hint = pose.keys && pose.time !== undefined ? this.elbowAt(pose.keys, pose.time) : null
+    this.solveSign(pose, 0, hint)
+    this.followHead(pose, hint)
+  }
+
+  /**
+   * Руку ставили по лицу и груди в исходной позе, а к этому кадру их сдвинули дыхание,
+   * покачивание, наклон головы при слушании и кивок. Кисть, которая касается лица или груди,
+   * идёт за ними как приклеенная: иначе на кивке лоб уходил бы в палец на 4 см.
+   * Кисть в воздухе остаётся на месте.
+   */
+  private followHead(pose: Pose, hint: Vector3 | null) {
+    const L = this.arms.L
+    // Ближайшая к коже точка кисти решает: касание лица или груди.
+    let gap = Infinity, y = 0
+    for (const p of this.handPoints(L)) {
+      const s = this.surface.at(p.x, p.y)
+      if (Number.isFinite(s) && p.z - s < gap) {
+        gap = p.z - s
+        y = p.y
+      }
+    }
+    const near = Math.min(1, Math.max(0, (0.1 - gap) / 0.06))
+    if (near < 1e-3) return
+    const face = Math.min(1, Math.max(0, (y - this.chinY + 0.035) / 0.03))
+    const Dh = new Matrix4().multiplyMatrices(this.head.matrixWorld, _m2.copy(this.headRest).invert())
+    const Dc = new Matrix4().multiplyMatrices(this.chest.matrixWorld, _m2.copy(this.chestRest).invert())
+    const qh = new Quaternion().setFromRotationMatrix(Dh)
+    const qc = new Quaternion().setFromRotationMatrix(Dc)
+    const qf = new Quaternion().slerp(qc.clone().slerp(qh, face), near)
+    const move = (p: Vector3) => {
+      const c = p.clone().applyMatrix4(Dc)
+      return p.lerp(c.lerp(p.clone().applyMatrix4(Dh), face), near)
+    }
+    const wrist = move(this.wristTarget.clone())
+    // Голова и грудь на месте (исходная поза, проверки): ставить заново незачем.
+    if (qf.angleTo(_q.identity()) < 1e-6 && wrist.distanceTo(this.wristTarget) < 1e-6) return
+    const R = new Matrix4().makeRotationFromQuaternion(qf).multiply(rotMatrix(pose.rot))
+    const target = new Matrix4().multiplyMatrices(R, MODEL_FRAME)
+    const qHand = new Quaternion().setFromRotationMatrix(target.multiply(_m.copy(L.frame).transpose()))
+    this.solveArm(L, wrist, qHand, 0, hint ? move(hint.clone()) : null)
+    this.solveFingers(L, pose.points, R)
+    this.wristTarget.copy(wrist)
+  }
+
+  /** Путь локтя на круге жеста: x, y, z через каждые 1/30 с. Считается раз на жест. */
+  private readonly elbows = new WeakMap<Key[], Float32Array>()
+  private lastSwivel = 0
+  private readonly lastElbow = new Vector3()
+
+  /** Где локоть в момент t жеста (между точками пути линейно). */
+  private elbowAt(keys: Key[], t: number): Vector3 {
+    let path = this.elbows.get(keys)
+    if (!path) {
+      path = this.plan(keys)
+      this.elbows.set(keys, path)
+    }
+    const n = path.length / 3
+    const f = ((t / keys[keys.length - 1].t) * n) % n
+    const i = Math.floor(f)
+    const j = (i + 1) % n
+    const k = f - i
+    return new Vector3(
+      path[3 * i] + (path[3 * j] - path[3 * i]) * k,
+      path[3 * i + 1] + (path[3 * j + 1] - path[3 * i + 1]) * k,
+      path[3 * i + 2] + (path[3 * j + 2] - path[3 * i + 2]) * k,
+    )
+  }
+
+  /**
+   * Путь локтя на круге жеста.
+   * 1. Какой поворот локтя нужен в каждый момент, чтобы плечо и предплечье шли снаружи тела.
+   * 2. Нужный поворот берётся заранее: с весом, убывающим к ±0,35 с. Иначе, когда кисть
+   *    подходит к груди, локоть вылетал бы вперёд за пару кадров.
+   * 3. Путь сглаживается по времени: когда рука сложена (палец у виска), малый сдвиг кисти
+   *    сильно двигает локоть, и он бы метался.
+   */
+  private plan(keys: Key[]): Float32Array {
+    // Считается в исходной позе: путь не зависит от того, кивала ли Айгерим в первом кадре жеста.
+    const saved = [...this.bind.keys()].map((b) => [b, b.position.clone(), b.quaternion.clone()] as const)
+    this.reset()
+    const total = keys[keys.length - 1].t
+    const shapes = keys.map((k) => handPoints(k.shape))
+    const n = Math.max(2, Math.round(total * 30))
+    const at = (i: number) => poseAt(keys, shapes, (i * total) / n)
+    const need = new Float32Array(n)
+    for (let i = 0; i < n; i++) {
+      this.resetArms()
+      this.update()
+      this.solveSign(at(i), 0, null)
+      need[i] = this.lastSwivel
+    }
+    const ramp = (0.35 * n) / total
+    const raw = new Float32Array(3 * n)
+    for (let i = 0; i < n; i++) {
+      let floor = 0
+      for (let j = 0; j < n; j++) {
+        if (need[j] <= floor) continue
+        let d = Math.abs(j - i)
+        d = Math.min(d, n - d)
+        floor = Math.max(floor, need[j] * (1 - d / ramp))
+      }
+      this.resetArms()
+      this.update()
+      this.solveSign(at(i), floor, null)
+      this.lastElbow.toArray(raw, 3 * i)
+    }
+    const out = new Float32Array(3 * n)
+    const sig = (0.07 * n) / total
+    const span = Math.ceil(3 * sig)
+    for (let i = 0; i < n; i++) {
+      let sw = 0
+      const acc = [0, 0, 0]
+      for (let d = -span; d <= span; d++) {
+        const j = (((i + d) % n) + n) % n
+        const w = Math.exp(-(d * d) / (2 * sig * sig))
+        sw += w
+        for (let c = 0; c < 3; c++) acc[c] += raw[3 * j + c] * w
+      }
+      for (let c = 0; c < 3; c++) out[3 * i + c] = acc[c] / sw
+    }
+    for (const [b, p, q] of saved) {
+      b.position.copy(p)
+      b.quaternion.copy(q)
+    }
+    this.resetArms()
+    this.update()
+    this.rest(this.arms.R)
+    return out
+  }
+
+  private solveSign(pose: Pose, floor: number, hint: Vector3 | null) {
     const L = this.arms.L
     const R = rotMatrix(pose.rot)
     const target = new Matrix4().multiplyMatrices(R, MODEL_FRAME)
@@ -303,17 +530,29 @@ export class Rig {
     // Кисть не уходит в лицо и грудь, а если жест с касанием, придвигается к коже
     // (до самой близкой точки: кончик пальца у виска, костяшки у подбородка).
     const want = GAP_FREE * (1 - pose.touch) + MARGIN
-    for (let iter = 0; iter < 4; iter++) {
-      this.solveArm(L, wrist, qHand)
+    // Ближе этого запястье не придвигается: предплечье не входит в грудь, рука не складывается.
+    let lo = -Infinity
+    for (let iter = 0; iter < 6; iter++) {
+      this.solveArm(L, wrist, qHand, floor, hint)
       this.solveFingers(L, pose.points, R)
+      this.wristTarget.copy(wrist)
       const c = this.clearance(L)
       let dz = 0
       if (c < MARGIN) dz = MARGIN - c
       else if (pose.touch > 0.05 && Number.isFinite(c) && c > want + 0.003) dz = Math.max(want - c, -0.08)
+      // Предплечье у запястья всё ещё в груди (локоть уже вынесен вперёд): кисть вперёд.
+      // Когда кисть касается лица или груди, предплечье может прижаться к груди, как у живого.
+      const fore = this.depth('L').fore + FORE_GAP - 0.012 * pose.touch
+      if (fore > 0.001) lo = Math.max(lo, wrist.z + fore)
+      // Рука не складывается вплотную (палец у виска): запястье не ближе FOLD к плечевому суставу,
+      // иначе малый сдвиг кисти сильно двигает локоть.
+      const S = worldP(L.upper, _v)
+      const room = FOLD * FOLD - (wrist.x - S.x) ** 2 - (wrist.y - S.y) ** 2
+      if (room > 0) lo = Math.max(lo, S.z + Math.sqrt(room))
+      dz = Math.max(dz, lo - wrist.z)
       if (Math.abs(dz) < 0.001) break
       wrist.z += dz
     }
-    this.wristTarget.copy(wrist)
   }
 
   /** Для проверок: куда просили поставить запястье и куда оно ушло после касания с лицом и грудью. */
@@ -337,7 +576,7 @@ export class Rig {
     this.solveArm(a, w, null)
   }
 
-  private solveArm(a: ArmRig, T: Vector3, qHand: Quaternion | null) {
+  private solveArm(a: ArmRig, T: Vector3, qHand: Quaternion | null, floor = 0, hint: Vector3 | null = null) {
     a.upper.parent!.updateMatrixWorld(true)
     const S = worldP(a.upper, new Vector3())
     const d = T.clone().sub(S)
@@ -345,13 +584,27 @@ export class Rig {
     const u = d.normalize()
     const cosA = (a.lenU * a.lenU + dist * dist - a.lenF * a.lenF) / (2 * a.lenU * dist)
     const ang = Math.acos(Math.min(1, Math.max(-1, cosA)))
-    // Локоть вниз, наружу и назад.
-    const pole = _v3.set(0.32 * a.sign, -1, -0.45)
-    const v = pole.clone().addScaledVector(u, -pole.dot(u))
-    if (v.lengthSq() < 1e-8) v.set(0, 0, -1).addScaledVector(u, -u.z)
+    // Локоть вниз, наружу и назад. Когда кисть у лица (выше плеча), локоть не тянется назад,
+    // а смотрит вниз и наружу: иначе это направление почти противоположно руке и локоть мечется.
+    // Локоть туда, куда ведёт путь жеста (hint), а без него по правилу.
+    const v = hint ? hint.clone().sub(S) : new Vector3()
+    v.addScaledVector(u, -v.dot(u))
+    if (v.lengthSq() < 1e-6) {
+      const high = Math.min(1, Math.max(0, (T.y - S.y + 0.1) / 0.2))
+      const pole = _v3.set((0.32 + 0.25 * high) * a.sign, -1, -0.45 * (1 - high))
+      v.copy(pole).addScaledVector(u, -pole.dot(u))
+      if (v.lengthSq() < 1e-8) v.set(0, 0, -1).addScaledVector(u, -u.z)
+    }
     v.normalize()
-    const E = S.clone().addScaledVector(u, Math.cos(ang) * a.lenU).addScaledVector(v, Math.sin(ang) * a.lenU)
     const reach = S.clone().addScaledVector(u, dist)
+    // Если так рука уходит в грудь, локоть поворачивается вокруг линии плечо–запястье.
+    const phi = Math.max(floor, this.swivel(a, S, u, v, ang, reach))
+    if (phi) v.applyAxisAngle(u, phi * this.outward(u, v, a))
+    const E = S.clone().addScaledVector(u, Math.cos(ang) * a.lenU).addScaledVector(v, Math.sin(ang) * a.lenU)
+    if (a.side === 'L') {
+      this.lastSwivel = phi
+      this.lastElbow.copy(E)
+    }
 
     // Плечо: направление на локоть и ось шарнира локтя поперёк плоскости руки.
     const t1 = E.clone().sub(S).normalize()
@@ -362,7 +615,9 @@ export class Rig {
     const qU = new Quaternion().setFromRotationMatrix(world.multiply(local.transpose()))
     setWorldQ(a.upper, qU)
 
-    // Предплечье: сгиб в локте к запястью.
+    // Предплечье: сгиб в локте к запястью. Каждый раз от несвёрнутого предплечья, иначе при
+    // повторной постановке в том же кадре оно докручивалось бы и рукав у запястья прыгал.
+    a.fore.quaternion.copy(this.bind.get(a.fore)!.q)
     const qF = worldQ(a.fore, new Quaternion())
     const Ew = worldP(a.fore, new Vector3())
     const cur = a.dirF.clone().applyQuaternion(qF)
@@ -380,6 +635,58 @@ export class Rig {
     }
     setWorldQ(a.fore, qF)
     if (qHand) setWorldQ(a.hand, qHand)
+  }
+
+  /**
+   * Локоть ходит по кругу вокруг линии плечо–запястье. Если в обычном положении (вниз, наружу,
+   * назад) плечо или предплечье уходят в тело, локоть поворачивается наружу и вперёд ровно
+   * настолько, чтобы рука шла снаружи: кисть у подбородка или на груди, а предплечье перед грудью,
+   * как у живого человека. Первый такой угол меняется плавно вместе с кистью, без рывков.
+   */
+  private swivel(a: ArmRig, S: Vector3, u: Vector3, v: Vector3, ang: number, W: Vector3): number {
+    const c = S.clone().addScaledVector(u, Math.cos(ang) * a.lenU)
+    const r = Math.sin(ang) * a.lenU
+    // Положительный поворот уводит локоть наружу и вперёд.
+    const w = new Vector3().crossVectors(u, v).multiplyScalar(this.outward(u, v, a))
+    const E = new Vector3()
+    const pen = (phi: number) => {
+      E.copy(c).addScaledVector(v, Math.cos(phi) * r).addScaledVector(w, Math.sin(phi) * r)
+      const du = this.segDepth(S, E, RIG.armRadius.upper, 0.45) - UPPER_SLACK
+      // Предплечье у самого запястья поворот локтя почти не двигает: его отодвигает сама кисть.
+      const df = this.segDepth(E, W, RIG.armRadius.fore, 0, 0.7) + FORE_GAP
+      return Math.max(du, df)
+    }
+    if (pen(0) <= 0) return 0
+    const STEP = 3 * DEG
+    let best = 0
+    let bestP = Infinity
+    for (let phi = STEP; phi <= 150 * DEG; phi += STEP) {
+      const p = pen(phi)
+      // Локоть выше плеча: дальше не поднимаем.
+      if (E.y > S.y + 0.03) break
+      if (p <= 0) {
+        // Точная граница между «в теле» и «снаружи».
+        let lo = phi - STEP
+        let hi = phi
+        for (let it = 0; it < 12; it++) {
+          const mid = (lo + hi) / 2
+          if (pen(mid) <= 0) hi = mid
+          else lo = mid
+        }
+        return hi
+      }
+      if (p < bestP) {
+        bestP = p
+        best = phi
+      }
+    }
+    return best
+  }
+
+  /** Знак поворота вокруг u, при котором локоть идёт наружу и вперёд. */
+  private outward(u: Vector3, v: Vector3, a: ArmRig): 1 | -1 {
+    const w = _v2.crossVectors(u, v)
+    return w.x * a.sign + w.z < 0 ? -1 : 1
   }
 
   private solveFingers(a: ArmRig, points: V3[], R: Matrix4) {
@@ -448,6 +755,35 @@ export class Rig {
   /** 21 точка кисти в порядке MediaPipe: запястье, большой палец, указательный … мизинец. */
   landmarks(side: Side = 'L'): Vector3[] {
     return this.handPoints(this.arms[side])
+  }
+
+  /**
+   * Насколько рука ушла в голову или туловище, метры (больше нуля: ушла).
+   * Плечо и предплечье как капсулы с радиусом руки модели, кисть по 21 точке с толщиной пальцев.
+   * Плечо у самого сустава всегда «в теле» (подмышка), поэтому оно проверяется от середины.
+   */
+  depth(side: Side = 'L'): { upper: number; fore: number; hand: number } {
+    const a = this.arms[side]
+    const S = worldP(a.upper, new Vector3()), E = worldP(a.fore, new Vector3()), W = worldP(a.hand, new Vector3())
+    return { upper: this.segDepth(S, E, RIG.armRadius.upper, 0.45), fore: this.segDepth(E, W, RIG.armRadius.fore, 0), hand: this.handDepth(a) }
+  }
+
+  private segDepth(A: Vector3, B: Vector3, r: (number | null)[], from: number, to = 1): number {
+    let worst = -Infinity
+    const n = 8
+    for (let i = 0; i <= n; i++) {
+      const t = from + ((to - from) * i) / n
+      _v.copy(A).lerp(B, t)
+      worst = Math.max(worst, radiusAt(r, t) - this.body.atV(_v))
+    }
+    return worst
+  }
+
+  private handDepth(a: ArmRig): number {
+    const pts = this.handPoints(a)
+    let worst = -Infinity
+    pts.forEach((p, i) => (worst = Math.max(worst, (i === 0 ? 0.022 : i % 4 === 1 ? 0.012 : 0.008) - this.body.atV(p))))
+    return worst
   }
 
   /**
