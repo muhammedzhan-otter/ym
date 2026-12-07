@@ -787,7 +787,7 @@ button {
     box-shadow 0.2s;
 }
 
-.caption__face .avatar {
+.caption__face .sign-demo {
   position: absolute;
   inset: 0;
 }
@@ -815,7 +815,7 @@ button {
   box-shadow: 0 0 0 2px var(--green);
 }
 
-.caption[data-who='user'] .caption__face .avatar {
+.caption[data-who='user'] .caption__face .sign-demo {
   display: none;
 }
 
@@ -1686,4 +1686,14 @@ button {
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+/* 3D-Айгерим (src/avatar3d): рисованная фигура скрыта, комната за ней размыта, как фон видеозвонка. */
+.sign-demo.is-3d .av-body {
+  display: none;
+}
+
+.sign-demo.is-3d .avatar {
+  filter: blur(3px) saturate(0.9);
+  transform: scale(1.06);
 }

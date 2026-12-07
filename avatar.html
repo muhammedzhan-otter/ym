@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Ishara: 3D-Айгерим</title>
+    <style>
+      body { margin: 0; background: #0b0d12; color: #eef1f6; font: 13px system-ui; }
+      .grid { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px; }
+      .cell { display: grid; gap: 3px; }
+      .box { position: relative; overflow: hidden; border-radius: 8px; background: #161d33; }
+    </style>
+  </head>
+  <body>
+    <div class="grid" id="grid"></div>
+    <script type="module">
+      import '/src/styles/base.css'
+      import { DEMO_CROP, KEY_MOMENT, SignDemo, THUMB_CROP } from '/src/demo/signDemo.ts'
+      import { DEMOS } from '/src/demo/signDemos.ts'
+      import { handPoints } from '/src/demo/handModel.ts'
+      import { poseAt } from '/src/demo/motion.ts'
+      import { ALL_SIGNS, SIGNS } from '/src/signs/catalog.ts'
+
+      // Проверка 3D-Айгерим крупным планом.
+      // ?signs=est,pit (по умолчанию все)  ?t=0.75 или ?t=key (момент миниатюры)
+      // ?crop=demo | thumb | face | hand | x,y,w,h (координаты рисунка, нос в 200,117, плечи 120)
+      // ?w=400&h=300 размер плитки  ?mood=happy|sad  ?live=1 (дышит и моргает)  ?listen=1
+      const q = new URLSearchParams(location.search)
+      if (q.get('morph')) globalThis.__morphs = Object.fromEntries(q.get('morph').split(',').map((x) => [x.split(':')[0], Number(x.split(':')[1])]))
+      const only = q.get('signs')?.split(',') ?? ALL_SIGNS
+      const w = Number(q.get('w') ?? 400)
+      const h = Number(q.get('h') ?? 300)
+      const cropArg = q.get('crop') ?? 'thumb'
+      const tArg = q.get('t') ?? 'key'
+
+      function cropFor(id, t) {
+        if (cropArg === 'demo') return DEMO_CROP
+        if (cropArg === 'thumb') return THUMB_CROP
+        if (cropArg === 'face') return [150, 58, 100, 100]
+        if (cropArg === 'hand') {
+          // Кисть крупно: квадрат 0,85 ширины плеч вокруг середины ладони.
+          const keys = DEMOS[id].keys
+          const p = poseAt(keys, keys.map((k) => handPoints(k.shape)), t ?? 0)
+          const size = 0.85 * 120 * (w / h)
+          const cx = 200 + p.pos[0] * 120
+          const cy = 117 + (p.pos[1] - 0.25) * 120
+          return [cx - size / 2, cy - (size * h) / w / 2, size, (size * h) / w]
+        }
+        return cropArg.split(',').map(Number)
+      }
+
+      for (const id of only) {
+        const t = tArg === 'key' ? KEY_MOMENT[id] : tArg === 'live' ? null : Number(tArg)
+        const d = new SignDemo(id === 'none' ? null : id, cropFor(id, t))
+        d.seek(t)
+        if (q.get('mood')) d.figure.setMood(q.get('mood'))
+        if (q.get('listen')) d.figure.setListening(true)
+        if (q.get('say')) {
+          // Губы на звуке: ?say=текст&p=0.3 (доля сказанного).
+          const { speech } = await import('/src/audio/voice.ts')
+          speech.who = 'partner'
+          speech.text = q.get('say')
+          speech.progress = () => Number(q.get('p') ?? 0.3)
+          d.figure.setSpeaking(true)
+        }
+        if (!q.get('live')) d.figure.el.classList.add('still')
+        const box = document.createElement('div')
+        box.className = 'box'
+        box.style.width = `${w}px`
+        box.style.height = `${h}px`
+        box.append(d.el)
+        const cell = document.createElement('div')
+        cell.className = 'cell'
+        cell.append(box, `${SIGNS[id]?.word ?? id} t=${t ?? 'анимация'}`)
+        document.getElementById('grid').append(cell)
+      }
+      if (q.get('perf')) {
+        // Сколько стоит кадр: ?perf=1&live=1&t=live
+        const { loadStage } = await import('/src/avatar3d/stage.ts')
+        const stage = await loadStage()
+        const draw = stage.draw.bind(stage)
+        let n = 0, sum = 0, worst = 0
+        stage.draw = (...a) => { const t0 = performance.now(); const r = draw(...a); const dt = performance.now() - t0; n++; sum += dt; worst = Math.max(worst, dt); return r }
+        let frames = 0; const f = () => { frames++; requestAnimationFrame(f) }; requestAnimationFrame(f)
+        await new Promise((r) => setTimeout(r, 4000))
+        n = 0; sum = 0; worst = 0; frames = 0
+        await new Promise((r) => setTimeout(r, 4000))
+        const gl = document.createElement('canvas').getContext('webgl2')
+        const dbg = gl.getExtension('WEBGL_debug_renderer_info')
+        console.warn(JSON.stringify({ fps: frames / 4, draws: n, avgMs: +(sum / n).toFixed(2), worstMs: +worst.toFixed(1), gpu: dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : '?' }))
+      }
+      if (q.get('probe')) {
+        // Где глаза: вершины, привязанные к костям глаз, в исходной позе.
+        const { loadStage } = await import('/src/avatar3d/stage.ts')
+        const stage = await loadStage()
+        stage.rig.reset(); stage.rig.update()
+        const out = {}
+        stage.scene.traverse((o) => {
+          if (!o.isSkinnedMesh) return
+          const pos = o.geometry.attributes.position, si = o.geometry.attributes.skinIndex, sw = o.geometry.attributes.skinWeight
+          const bones = o.skeleton.bones
+          for (let i = 0; i < pos.count; i++) {
+            for (let k = 0; k < 4; k++) {
+              const b = bones[si.getComponent(i, k)]
+              if (sw.getComponent(i, k) > 0.5 && /Eye$/.test(b.name)) {
+                const key = o.material.name + ':' + b.name
+                const w = o.getVertexPosition(i, new (o.position.constructor)()).applyMatrix4(o.matrixWorld)
+                const v = w.toArray()
+                const e = (out[key] ??= { n: 0, min: [9, 9, 9], max: [-9, -9, -9], front: null })
+                e.n++
+                for (let a = 0; a < 3; a++) { e.min[a] = Math.min(e.min[a], v[a]); e.max[a] = Math.max(e.max[a], v[a]) }
+                if (!e.front || v[2] > e.front[2]) e.front = v
+              }
+            }
+          }
+        })
+        const bonePos = {}
+        for (const n of ['Bip01_LEye', 'Bip01_REye']) { const b = stage.rig.bones.get(n); const p = b.getWorldPosition(new (b.position.constructor)()); bonePos[n] = p.toArray().map((x) => +x.toFixed(4)) }
+        console.warn(JSON.stringify({ out, bonePos }, (k, v) => (typeof v === 'number' ? +v.toFixed(4) : v)))
+      }
+      if (q.get('debug')) {
+        const { loadStage } = await import('/src/avatar3d/stage.ts')
+        const stage = await loadStage()
+        await new Promise((r) => setTimeout(r, 500))
+        const { Expression } = await import('/src/avatar3d/face.ts')
+        const ctx = document.createElement('canvas').getContext('2d')
+        for (const id of only) {
+          const keys = DEMOS[id].keys
+          const t = tArg === 'key' ? KEY_MOMENT[id] : Number(tArg)
+          const pose = poseAt(keys, keys.map((k) => handPoints(k.shape)), t)
+          const fig = (await import('/src/ui/avatar.ts')).Avatar
+          const f = new fig(); f.el.classList.add('still')
+          stage.draw(ctx, 64, 64, { crop: THUMB_CROP, pose, figure: f, expr: new Expression(), now: 0 })
+          const r = (v) => v.toArray().map((x) => +x.toFixed(3))
+          console.warn(JSON.stringify({ id, pos: pose.pos, touch: +pose.touch.toFixed(2), asked: r(stage.rig.wristAsked), target: r(stage.rig.wristTarget), got: r(stage.rig.landmarks()[0]), clearance: +stage.rig.clearance().toFixed(4) }))
+        }
+      }
+    </script>
+  </body>
+</html>

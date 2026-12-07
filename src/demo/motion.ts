@@ -24,6 +24,16 @@ export interface Pose {
   pos: [number, number]
   rot: [number, number, number]
   alpha: number
+  touch: number
+}
+
+/** Касание между ключами. Если рука переходит от одного касания к другому (лоб → подбородок),
+ * в середине пути она чуть отходит от лица, а не скользит по нему. */
+function touchAt(a: Key, b: Key, k: number): number {
+  const ta = a.touch ?? 0
+  const tb = b.touch ?? 0
+  const moved = Math.hypot(a.pos[0] - b.pos[0], a.pos[1] - b.pos[1]) > 0.1
+  return mix(ta, tb, k) * (moved && ta > 0.5 && tb > 0.5 ? 1 - 0.7 * Math.sin(Math.PI * k) : 1)
 }
 
 export function poseAt(keys: Key[], shapes: V3[][], time: number): Pose {
@@ -41,6 +51,7 @@ export function poseAt(keys: Key[], shapes: V3[][], time: number): Pose {
     pos: [mix(a.pos[0], b.pos[0], k), mix(a.pos[1], b.pos[1], k)],
     rot: [mix(ra[0], rb[0], k), mix(ra[1], rb[1], k), mix(ra[2], rb[2], k)],
     alpha: mix(a.alpha ?? 1, b.alpha ?? 1, k),
+    touch: touchAt(a, b, k),
   }
 }
 

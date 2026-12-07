@@ -1,11 +1,8 @@
+import { FACE_CROP, SignDemo } from '../demo/signDemo.ts'
 import { PARTNER_NAME } from '../meeting/script.ts'
-import { Avatar } from './avatar.ts'
 import { h } from './dom.ts'
 import { icon } from './icons.ts'
 import { tr } from '../i18n.ts'
-
-/** Кадр лица Айгерим для круглого значка в субтитрах (координаты её SVG). */
-const FACE_CROP = '150 58 100 100'
 
 /**
  * Субтитры под плитками: кто говорит и что. Общие для обучения и встречи.
@@ -20,11 +17,10 @@ export class Caption {
 
   constructor(partnerName = PARTNER_NAME) {
     this.partnerName = partnerName
-    const face = new Avatar()
-    face.setMood('happy')
-    // Стоп-кадр: маленькому значку не нужны дыхание и моргание.
-    face.el.classList.add('still')
-    face.el.querySelector('svg')!.setAttribute('viewBox', FACE_CROP)
+    // Лицо Айгерим стоп-кадром: маленькому значку не нужны дыхание и моргание.
+    const face = new SignDemo(null, FACE_CROP)
+    face.figure.setMood('happy')
+    face.figure.el.classList.add('still')
     // Пробелы из разметки SVG иначе попадут в textContent субтитров.
     const walker = document.createTreeWalker(face.el, NodeFilter.SHOW_TEXT)
     const blank: Node[] = []

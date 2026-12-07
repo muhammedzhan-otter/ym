@@ -28,7 +28,8 @@ function bodyToImage(bx: number, by: number): { x: number; y: number } {
   return { x: 1 - (NOSE.x + bx * SW) / W, y: (NOSE.y + by * SW) / H }
 }
 
-function pose(): NormalizedLandmark[] {
+/** Лицо и плечи «человека за ноутбуком»: те же точки, что у MediaPipe Pose. */
+export function bodyPose(): NormalizedLandmark[] {
   const at = (bx: number, by: number) => {
     const p = bodyToImage(bx, by)
     return lm(p.x, p.y)
@@ -45,6 +46,27 @@ function pose(): NormalizedLandmark[] {
   return list
 }
 
+/**
+ * Кадр по 21 точке кисти в координатах тела (нос в начале, единица ширина плеч, y вниз)
+ * и в метрах относительно запястья (x вправо по экрану, y вверх, z к зрителю).
+ * Так из точек 3D-Айгерим получается кадр, какой выдал бы MediaPipe.
+ */
+export function handFrame(body: [number, number][], meters: [number, number, number][], timestamp: number, withBody = true): Frame {
+  const points = body.map(([bx, by]) => {
+    const p = bodyToImage(bx, by)
+    return lm(p.x, p.y)
+  })
+  const world: Landmark[] = meters.map(([x, y, z]) => ({ x: -x, y: -y, z: -z, visibility: 1 }))
+  const inFrame = (NOSE.y + body[0][1] * SW - 0.5 * PALM_PX) / H < 0.98
+  return {
+    hands: inFrame ? [{ points, world, side: 'Right', score: 1 }] : [],
+    pose: withBody ? bodyPose() : null,
+    width: W,
+    height: H,
+    timestamp,
+  }
+}
+
 export interface SynthOptions {
   fps?: number
   loops?: number
@@ -57,7 +79,7 @@ export function synthFrames(sign: SignId, opts: SynthOptions = {}): Frame[] {
   const demo = DEMOS[sign]
   const shapes = demo.keys.map((k) => handPoints(k.shape))
   const total = demo.keys.at(-1)!.t * (opts.loops ?? 2)
-  const body = opts.noBody ? null : pose()
+  const body = opts.noBody ? null : bodyPose()
   const frames: Frame[] = []
   for (let i = 0; i * (1000 / fps) < total * 1000; i++) {
     const t = i / fps

@@ -13,6 +13,28 @@ const CLIPS_URL = `${import.meta.env.BASE_URL}voice/kk/`
 
 export type Speaker = 'partner' | 'user'
 
+/**
+ * Что сейчас звучит. 3D-Айгерим (src/avatar3d/face.ts) двигает губами по тексту фразы:
+ * progress() говорит, какая доля фразы уже сказана.
+ */
+export const speech: { who: Speaker | null; text: string; progress: () => number } = {
+  who: null,
+  text: '',
+  progress: () => 0,
+}
+let speechToken = 0
+
+/** Отметить начало фразы; возвращает функцию, которая отметит её конец. */
+function begin(text: string, who: Speaker, progress: () => number): () => void {
+  const token = ++speechToken
+  speech.who = who
+  speech.text = text
+  speech.progress = () => Math.min(1, Math.max(0, progress()))
+  return () => {
+    if (speechToken === token) speech.who = null
+  }
+}
+
 // Женские русские голоса в разных системах; первый найденный станет голосом Айгерим.
 const PARTNER_VOICES = ['Milena', 'Google русский', 'Irina', 'Svetlana', 'Katya', 'Alena', 'Dariya']
 const USER_VOICES = ['Yuri', 'Pavel', 'Dmitri', 'Maxim']
@@ -57,12 +79,31 @@ export class Voice {
   async say(text: string, who: Speaker): Promise<void> {
     const estimate = 700 + text.length * 65
     const file = this.clips ? (await this.clips)?.[who][text] : undefined
-    if (file && this.enabled) return this.play(CLIPS_URL + file, estimate)
+    if (file && this.enabled) {
+      const a = this.audio
+      // В записях Piper около 0,1 с тишины в начале и в конце.
+      const end = begin(text, who, () => (a.duration > 0.3 && isFinite(a.duration) ? (a.currentTime - 0.08) / (a.duration - 0.2) : 0))
+      return this.play(CLIPS_URL + file, estimate).finally(end)
+    }
     const voice = this.pick(who)
-    if (!this.synth || !this.enabled || !voice) return wait(estimate)
+    if (!this.synth || !this.enabled || !voice) {
+      const t0 = performance.now()
+      const end = begin(text, who, () => (performance.now() - t0) / estimate)
+      return wait(estimate).finally(end)
+    }
 
-    return new Promise((resolve) => {
+    // Синтез речи присылает начало каждого слова (не во всех браузерах): между ними идём по оценке.
+    let anchor = 0
+    let at = performance.now()
+    let last = 0
+    const end = begin(text, who, () => (last = Math.max(last, Math.min(1, anchor + (performance.now() - at) / estimate))))
+    return new Promise<void>((resolve) => {
       const u = new SpeechSynthesisUtterance(text)
+      u.onstart = () => (at = performance.now())
+      u.onboundary = (e) => {
+        anchor = e.charIndex / Math.max(1, text.length)
+        at = performance.now()
+      }
       u.voice = voice
       u.lang = voice.lang
       u.rate = 1.02
@@ -85,7 +126,7 @@ export class Voice {
       const sinceStop = performance.now() - this.stoppedAt
       if (sinceStop < STOP_GAP_MS) setTimeout(() => this.synth!.speak(u), STOP_GAP_MS - sinceStop)
       else this.synth!.speak(u)
-    })
+    }).finally(end)
   }
 
   /** Готовая запись: ждём конца, при ошибке даём время прочитать субтитры. */
@@ -127,6 +168,7 @@ export class Voice {
   }
 
   stop() {
+    speech.who = null
     this.audio.pause()
     this.finishClip?.()
     this.synth?.cancel()

@@ -1,3 +1,4 @@
+import type { Expression, Stage } from '../avatar3d/stage.ts'
 import type { SignId } from '../signs/catalog.ts'
 import { Avatar } from '../ui/avatar.ts'
 import { handPoints, type V3 } from './handModel.ts'
@@ -5,9 +6,36 @@ import { poseAt, rotate, type Pose } from './motion.ts'
 import { DEMOS } from './signDemos.ts'
 
 /*
- * Айгерим показывает жест: поверх рисунка персонажа на canvas рисуются рука в рукаве и кисть.
+ * Айгерим показывает жест. Обычно это 3D-модель (src/avatar3d): по тем же ключевым кадрам
+ * ставятся рука, кисть и каждый палец. Если WebGL нет или модель не загрузилась (и с ?avatar=2d),
+ * поверх рисунка персонажа на canvas рисуются рука в рукаве и кисть.
  * Координаты совпадают с SVG персонажа (viewBox 400×225): нос в (200, 117), ширина плеч 120.
  */
+
+type Loaded = { stage: Stage; Expression: typeof Expression } | null
+let loading: Promise<Loaded> | null = null
+
+/** three.js и модель грузятся отдельно от приложения и один раз на страницу. */
+function load3d(): Promise<Loaded> {
+  if (!loading) {
+    loading =
+      new URLSearchParams(location.search).get('avatar') === '2d'
+        ? Promise.resolve(null)
+        : import('../avatar3d/stage.ts')
+            .then(async (m) => {
+              const stage = await m.loadStage()
+              return stage ? { stage, Expression: m.Expression } : null
+            })
+            .catch((e: unknown) => {
+              console.warn('3D-Айгерим недоступна', e)
+              return null
+            })
+  }
+  return loading
+}
+
+/** Нужна ли 3D-Айгерим: пока она грузится, рисованная фигура уже скрыта, видна только комната. */
+const WANT_3D = typeof location !== 'undefined' && new URLSearchParams(location.search).get('avatar') !== '2d'
 
 const NOSE = { x: 200, y: 117 }
 const SW = 120
@@ -24,6 +52,22 @@ const SLEEVE_EDGE = '#8e4527'
 
 /** Кадр для показа: от макушки до груди, чтобы жесты у груди помещались. */
 export const DEMO_CROP: [number, number, number, number] = [0, 45, 400, 225]
+
+/**
+ * У 3D-Айгерим голова по-настоящему маленькая, а не как у рисунка, и в том же кадре кисти мельче.
+ * Поэтому крупный показ снят ближе: от макушки до груди, кисти крупнее в 1,2 раза.
+ */
+const DEMO_CROP_3D: [number, number, number, number] = [33, 50, 334, 188]
+
+/** Круглый значок с лицом Айгерим в субтитрах. */
+export const FACE_CROP: [number, number, number, number] = [150, 58, 100, 100]
+/** Лицо 3D-Айгерим меньше нарисованного: кадр от макушки до подбородка. */
+const FACE_CROP_3D: [number, number, number, number] = [152, 62, 96, 96]
+
+const CROP_3D = new Map<readonly number[], [number, number, number, number]>([
+  [DEMO_CROP, DEMO_CROP_3D],
+  [FACE_CROP, FACE_CROP_3D],
+])
 
 /** Кадр миниатюры 4:3 (карточка жеста, словарь): лицо, грудь и рука целиком при любом жесте. */
 export const THUMB_CROP: [number, number, number, number] = [70, 46, 296, 222]
@@ -78,6 +122,10 @@ export class SignDemo {
   private readonly resize: ResizeObserver
   /** Область SVG, которую видно в плитке: [x, y, ширина, высота]. */
   private readonly crop: [number, number, number, number]
+  private stage: Stage | null = null
+  private expr: Expression | null = null
+  /** Когда нарисован последний 3D-кадр. */
+  private drawnAt = -Infinity
 
   constructor(sign: SignId | null = null, crop: [number, number, number, number] = DEMO_CROP) {
     this.crop = crop
@@ -92,6 +140,17 @@ export class SignDemo {
     this.resize = new ResizeObserver(() => this.wake())
     this.resize.observe(this.canvas)
     if (sign) this.play(sign)
+    if (WANT_3D) {
+      this.el.classList.add('is-3d')
+      void load3d().then((got) => {
+        if (this.destroyed) return
+        if (got) {
+          this.stage = got.stage
+          this.expr = new got.Expression()
+        } else this.el.classList.remove('is-3d')
+        this.wake()
+      })
+    }
     this.wake()
   }
 
@@ -142,18 +201,47 @@ export class SignDemo {
     const hgt = canvas.clientHeight
     // Пока canvas без размера (ещё не на странице), ждём: ResizeObserver разбудит.
     if (!w || !hgt) return
+    const is3d = this.el.classList.contains('is-3d')
+    // 3D-модель ещё грузится: видна комната, кадр нарисуем, когда она будет готова.
+    if (is3d && !this.stage) return
     // Анимация идёт, только пока есть что двигать: без руки и на стоп-кадре кадр один.
-    if (this.sign && this.frozen === null) this.raf = requestAnimationFrame(this.frame)
+    // 3D-Айгерим вне стоп-кадра дышит и моргает, поэтому её кадры идут всегда.
+    const moving = this.sign !== null && this.frozen === null
+    if (moving || (is3d && !this.avatar.still)) this.raf = requestAnimationFrame(this.frame)
     const dpr = Math.min(2, window.devicePixelRatio || 1)
     const W = Math.round(w * dpr)
     const H = Math.round(hgt * dpr)
-    if (canvas.width !== W || canvas.height !== H) {
+    const resized = canvas.width !== W || canvas.height !== H
+    // Живую 3D-Айгерим рисуем не чаще 30 раз в секунду: для жестов хватает,
+    // а видеокарта остаётся распознаванию. Прошлый кадр пока остаётся на canvas.
+    if (is3d && !resized && this.raf && now - this.drawnAt < 30) return
+    if (resized) {
       canvas.width = W
       canvas.height = H
     }
     ctx.setTransform(1, 0, 0, 1, 0, 0)
     ctx.clearRect(0, 0, W, H)
-    if (!this.sign) return
+    let pose: Pose | null = null
+    if (this.sign) {
+      let time = this.frozen ?? (now - this.started) / 1000
+      const loop = DEMOS[this.sign].keys.at(-1)!.t
+      if (this.queue.length > 1 && time >= loop) {
+        this.show(this.queue[(this.queue.indexOf(this.sign) + 1) % this.queue.length])
+        time = 0
+      }
+      pose = poseAt(DEMOS[this.sign].keys, this.shapes, time)
+    }
+    if (is3d && this.stage && this.expr) {
+      this.drawnAt = now
+      const crop3d = CROP_3D.get(crop) ?? crop
+      if (this.stage.draw(ctx, W, H, { crop: crop3d, pose, figure: this.avatar, expr: this.expr, now })) return
+      // WebGL потерян (например, браузер забрал память у вкладки): дальше рисованная Айгерим.
+      this.stage = null
+      this.el.classList.remove('is-3d')
+      this.wake()
+      return
+    }
+    if (!pose) return
     // Как у SVG с preserveAspectRatio="xMidYMid slice": заполняем плитку и центрируем,
     // чтобы рука совпадала с рисунком при любых пропорциях плитки.
     const s = Math.max(W / crop[2], H / crop[3])
@@ -162,13 +250,6 @@ export class SignDemo {
     ctx.setTransform(s, 0, 0, s, ox, oy)
     ctx.lineCap = 'round'
     ctx.lineJoin = 'round'
-    let time = this.frozen ?? (now - this.started) / 1000
-    const loop = DEMOS[this.sign].keys.at(-1)!.t
-    if (this.queue.length > 1 && time >= loop) {
-      this.show(this.queue[(this.queue.indexOf(this.sign) + 1) % this.queue.length])
-      time = 0
-    }
-    const pose = poseAt(DEMOS[this.sign].keys, this.shapes, time)
     ctx.globalAlpha = pose.alpha
     this.drawArm(pose)
     this.drawHand(pose)

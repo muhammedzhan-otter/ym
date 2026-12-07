@@ -158,35 +158,52 @@ const NOD_MS = 700
 export class Avatar {
   readonly el: HTMLDivElement
   private nodTimer = 0
+  /** Состояние для 3D-Айгерим (src/avatar3d): она читает его каждый кадр. */
+  mood: Mood = 'neutral'
+  speaking = false
+  listening = false
+  /** Когда начался последний кивок (performance.now()). */
+  nodAt = -Infinity
+  /** Своя фаза дыхания и моргания, секунды. */
+  readonly phase = Math.random() * 9
 
   constructor() {
     this.el = document.createElement('div')
     this.el.className = 'avatar mood-neutral'
     // Своя фаза дыхания, покачивания и моргания: несколько Айгерим на странице не двигаются хором.
-    this.el.style.setProperty('--av-phase', `${(-Math.random() * 9).toFixed(2)}s`)
+    this.el.style.setProperty('--av-phase', `${(-this.phase).toFixed(2)}s`)
     this.el.innerHTML = SVG
     this.el.addEventListener('animationend', (e) => {
       if (e.animationName === 'av-nod') this.endNod()
     })
   }
 
+  /** Все движения остановлены: стоп-кадр для миниатюр и проверок. */
+  get still(): boolean {
+    return this.el.classList.contains('still')
+  }
+
   setMood(mood: Mood) {
+    this.mood = mood
     this.el.classList.remove('mood-neutral', 'mood-happy', 'mood-sad')
     this.el.classList.add(`mood-${mood}`)
   }
 
   setSpeaking(on: boolean) {
+    this.speaking = on
     this.el.classList.toggle('speaking', on)
   }
 
   /** Ждёт ответа: голова чуть наклонена, брови приподняты. */
   setListening(on: boolean) {
+    this.listening = on
     this.el.classList.toggle('listening', on)
   }
 
   /** Один кивок: «поняла». Повторный вызов начинает кивок заново. */
   nod() {
     this.endNod()
+    this.nodAt = performance.now()
     // Чтение размера заставляет браузер заметить снятый класс, иначе анимация не начнётся снова.
     void this.el.offsetWidth
     this.el.classList.add('nod')
