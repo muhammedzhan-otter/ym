@@ -38,6 +38,19 @@ export const KEY_MOMENT: Record<SignId, number> = {
   khorosho: 1.5,
   otlichno: 1.5,
   plokho: 1.5,
+  est: 0.75,
+  pit: 1.4,
+  spat: 0.8,
+  khvatit: 1.2,
+  tualet: 1.2,
+  zuby: 0.85,
+  mama: 1.4,
+  papa: 0.8,
+  liubliu: 0.8,
+  strashno: 1.2,
+  ia: 1.2,
+  ty: 1.2,
+  ponimat: 1.2,
 }
 
 const CHAINS: { idx: number[]; width: number }[] = [

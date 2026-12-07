@@ -3,7 +3,7 @@ import { synthFrames } from '../demo/synth.ts'
 import { Coach } from '../meeting/coach.ts'
 import { SCRIPT } from '../meeting/script.ts'
 import { FeatureExtractor } from '../vision/features.ts'
-import { ALL_SIGNS, SIGNS, type SignId } from './catalog.ts'
+import { ALL_SIGNS, GROUPS, SIGNS, type SignId } from './catalog.ts'
 import { SignRecognizer } from './recognizer.ts'
 
 /** Прогоняет показ жеста через распознаватель, который ждёт только candidate. */
@@ -26,6 +26,18 @@ describe('в одном вопросе ответы не путаются', () =
     for (const shown of step.expect) {
       for (const other of step.expect.filter((id) => id !== shown)) {
         it(`«${SIGNS[shown].word}» не принимается за «${SIGNS[other].word}»`, () => {
+          expect(detects(shown, other)).toBe(false)
+        })
+      }
+    }
+  }
+})
+
+describe('в одном наборе обучения жесты не путаются', () => {
+  for (const g of GROUPS) {
+    for (const shown of g.signs) {
+      for (const other of g.signs.filter((id) => id !== shown)) {
+        it(`${g.ru}: «${SIGNS[shown].word}» не принимается за «${SIGNS[other].word}»`, () => {
           expect(detects(shown, other)).toBe(false)
         })
       }

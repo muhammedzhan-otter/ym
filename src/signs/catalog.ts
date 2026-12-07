@@ -8,7 +8,10 @@ import type { Body, HandFeatures } from '../vision/features.ts'
  * и складывается режим «ошибка».
  */
 
-export type SignId = 'privet' | 'poka' | 'spasibo' | 'da' | 'net' | 'khorosho' | 'otlichno' | 'plokho'
+export type SignId =
+  | 'privet' | 'poka' | 'spasibo' | 'da' | 'net' | 'khorosho' | 'otlichno' | 'plokho'
+  // Домашний словарь для семьи (Qoldau): еда, сон, туалет, чувства, семья, местоимения.
+  | 'est' | 'pit' | 'spat' | 'khvatit' | 'tualet' | 'zuby' | 'mama' | 'papa' | 'liubliu' | 'strashno' | 'ia' | 'ty' | 'ponimat'
 
 export interface Check {
   ok: number
@@ -272,6 +275,351 @@ export const SIGNS: Record<SignId, SignDef> = {
       { ok: ramp(ctx.f.thumbAbove, 0.45, 0.25), hint: 'Прижми большой палец к кулаку' },
     ],
   },
+
+  // ── Домашний словарь. Места и формы кисти сняты в lab.html с видео Spreadthesign (docs/signs.md).
+
+  est: {
+    id: 'est',
+    word: 'Есть',
+    how: 'Пальцы собраны в щепоть, ладонь к себе, кисть подносится ко рту',
+    kind: 'dynamic',
+    needsBody: true,
+    checks: (ctx) => {
+      const body = ctx.body!
+      const f = ctx.f
+      const t = f.tipPos!
+      const nearMouth = (x: HandFeatures) => !!x.tipPos && Math.hypot(x.tipPos.x, x.tipPos.y - body.mouthY) <= 0.28 && x.pinch <= 0.7
+      // Щепоть должна побыть у рта, а не пролететь мимо: так «есть» не путается с рукой, идущей ко лбу.
+      const at = recent(ctx, 1200).filter((x) => nearMouth(x.f))
+      const stay = at.length >= 2 ? at.at(-1)!.t - at[0].t : 0
+      const others = Math.min(f.ext.middle, f.ext.ring, f.ext.pinky)
+      return [
+        { ok: ramp(f.open, 0.72, 0.58), hint: 'Согни пальцы и собери их в щепоть' },
+        { ok: ramp(f.pinch, 0.8, 0.58), hint: 'Сведи кончики пальцев вместе, как будто держишь кусочек еды' },
+        { ok: ramp(f.ext.index - others, 0.3, 0.15), hint: 'Указательный не выпрямляй, все пальцы вместе' },
+        {
+          ok: ramp(Math.hypot(t.x, t.y - body.mouthY), 0.38, 0.22),
+          hint: 'Поднеси щепоть ко рту',
+          target: { x: 0, y: body.mouthY, r: 0.14 },
+        },
+        { ok: ramp(stay, 150, 450), hint: 'Подержи щепоть у рта, как будто ешь' },
+      ]
+    },
+  },
+
+  pit: {
+    id: 'pit',
+    word: 'Пить',
+    how: 'Кисть полусогнута, как будто держит стакан, и стоит у рта',
+    kind: 'static',
+    needsBody: true,
+    checks: (ctx) => {
+      const body = ctx.body!
+      const p = ctx.f.palmPos!
+      return [
+        { ok: ramp(ctx.f.open, 0.35, 0.5), hint: 'Раскрой кисть, как будто держишь стакан' },
+        { ok: ramp(maxExt4(ctx.f), 1.0, 0.9), hint: 'Чуть согни пальцы, как вокруг стакана' },
+        { ok: ramp(ctx.f.pinch, 0.7, 0.9), hint: 'Отведи большой палец, между ним и пальцами стакан' },
+        {
+          ok: ramp(Math.hypot(p.x - side(ctx) * 0.22, p.y - body.chinY), 0.38, 0.22),
+          hint: 'Поднеси «стакан» ко рту',
+          target: { x: side(ctx) * 0.22, y: body.chinY, r: 0.15 },
+        },
+      ]
+    },
+  },
+
+  spat: {
+    id: 'spat',
+    word: 'Спать',
+    how: 'Раскрытая ладонь у глаз опускается вниз к подбородку, как будто закрывает глаза',
+    kind: 'dynamic',
+    needsBody: true,
+    checks: (ctx) => {
+      const body = ctx.body!
+      const last = recent(ctx, 2000)
+      const i = last.findIndex((s) => s.f.tipPos && s.f.tipPos.y <= body.eyeY + 0.05 && s.f.open >= 0.5 && s.f.palm.toCamera <= -0.3)
+      const atEyes = i >= 0
+      const top = atEyes ? Math.min(...last.slice(i).map((s) => s.f.palmPos?.y ?? 9)) : 9
+      const p = ctx.f.palmPos!
+      return [
+        { ok: ramp(ctx.f.open, 0.45, 0.6), hint: 'Раскрой ладонь' },
+        { ok: ramp(-ctx.f.palm.toCamera, 0.2, 0.5), hint: 'Поверни ладонь к лицу' },
+        {
+          ok: atEyes ? 1 : 0,
+          hint: 'Начни у глаз, ладонь перед лицом, пальцы вверх',
+          target: { x: side(ctx) * 0.3, y: body.eyeY - 0.05, r: 0.16 },
+        },
+        {
+          ok: atEyes && p.y <= body.shoulderY + 0.15 ? ramp(p.y - top, 0.1, 0.2) : 0,
+          hint: 'Теперь опусти ладонь к подбородку, как будто закрываешь глаза',
+          target: { x: side(ctx) * 0.25, y: body.chinY, r: 0.15 },
+        },
+      ]
+    },
+  },
+
+  khvatit: {
+    id: 'khvatit',
+    word: 'Хватит',
+    how: 'Прямая ладонь смотрит вниз и стоит под подбородком',
+    kind: 'static',
+    needsBody: true,
+    checks: (ctx) => {
+      const body = ctx.body!
+      const p = ctx.f.palmPos!
+      return [
+        { ok: ramp(ctx.f.open, 0.55, 0.72), hint: 'Выпрями пальцы' },
+        { ok: ramp(-ctx.f.palm.up, 0.45, 0.7), hint: 'Поверни ладонь вниз, к полу' },
+        {
+          ok: ramp(Math.hypot(p.x, p.y - (body.chinY + 0.08)), 0.36, 0.22),
+          hint: 'Поднеси ладонь под подбородок',
+          target: { x: 0, y: body.chinY + 0.08, r: 0.15 },
+        },
+      ]
+    },
+  },
+
+  tualet: {
+    id: 'tualet',
+    word: 'Туалет',
+    how: 'Указательный и средний пальцы вместе у виска, остальные согнуты',
+    kind: 'static',
+    needsBody: true,
+    checks: (ctx) => {
+      const body = ctx.body!
+      const f = ctx.f
+      const t = f.tipPos!
+      return [
+        { ok: ramp(Math.min(f.ext.index, f.ext.middle), 0.5, 0.68), hint: 'Выпрями указательный и средний пальцы' },
+        { ok: ramp(Math.max(f.ext.ring, f.ext.pinky), 0.62, 0.45), hint: 'Согни безымянный палец и мизинец' },
+        { ok: ramp(f.pointing.up, 0.5, 0.75), hint: 'Пальцы смотрят вверх' },
+        {
+          ok: ramp(Math.hypot(t.x - side(ctx) * 0.25, t.y - (body.eyeY - 0.22)), 0.36, 0.2),
+          hint: 'Подними пальцы к виску',
+          target: { x: side(ctx) * 0.25, y: body.eyeY - 0.2, r: 0.15 },
+        },
+      ]
+    },
+  },
+
+  zuby: {
+    id: 'zuby',
+    word: 'Зубы',
+    how: 'Указательный палец у рта проводит по зубам влево и вправо',
+    kind: 'dynamic',
+    needsBody: true,
+    checks: (ctx) => {
+      const body = ctx.body!
+      const f = ctx.f
+      const t = f.tipPos!
+      const tips = track(recent(ctx, 1500), (x) => x.tipPos)
+      return [
+        { ok: ramp(f.ext.index, 0.45, 0.6), hint: 'Выпрями указательный палец' },
+        { ok: ramp(Math.max(f.ext.middle, f.ext.ring, f.ext.pinky), 0.5, 0.35), hint: 'Остальные пальцы согни' },
+        {
+          ok: ramp(Math.hypot(t.x, t.y - body.mouthY), 0.32, 0.18),
+          hint: 'Поднеси палец к зубам',
+          target: { x: 0, y: body.mouthY, r: 0.13 },
+        },
+        { ok: ramp(f.pointing.toCamera, 0.6, 0.4), hint: 'Палец смотрит вверх, вдоль губ' },
+        { ok: ramp(tips.range(1500, 'x'), 0.06, 0.14), hint: 'Проведи пальцем по зубам в сторону, как щёткой' },
+      ]
+    },
+  },
+
+  mama: {
+    id: 'mama',
+    word: 'Мама',
+    how: 'Раскрытая ладонь, пальцы вверх, проходит перед лицом и прижимается к другой щеке',
+    kind: 'dynamic',
+    needsBody: true,
+    checks: (ctx) => {
+      const body = ctx.body!
+      const p = ctx.f.palmPos!
+      const t = ctx.f.tipPos!
+      const s = side(ctx)
+      const fromOwn = recent(ctx, 1500).some((x) => x.f.palmPos && s * x.f.palmPos.x >= 0.15)
+      return [
+        { ok: ramp(ctx.f.open, 0.5, 0.68), hint: 'Раскрой ладонь, пальцы вместе' },
+        { ok: ramp(-ctx.f.palm.toCamera, 0.2, 0.5), hint: 'Поверни ладонь к лицу' },
+        { ok: fromOwn ? 1 : 0, hint: 'Начни сбоку от лица, со своей стороны' },
+        {
+          ok: ramp(-s * p.x, -0.02, 0.12) * ramp(Math.abs(t.y - body.mouthY), 0.28, 0.15),
+          hint: 'Проведи ладонь к другой щеке',
+          target: { x: -s * 0.25, y: body.mouthY, r: 0.15 },
+        },
+      ]
+    },
+  },
+
+  papa: {
+    id: 'papa',
+    word: 'Папа',
+    how: 'Ладонь вниз касается лба, как козырёк, затем опускается под подбородок',
+    kind: 'dynamic',
+    needsBody: true,
+    checks: (ctx) => {
+      const body = ctx.body!
+      const last = recent(ctx, 2500)
+      const i = last.findIndex((s) => s.f.tipPos && s.f.tipPos.y <= body.eyeY - 0.08 && s.f.palm.up <= -0.3 && s.f.open >= 0.45)
+      const forehead = i >= 0
+      const p = ctx.f.palmPos!
+      const top = forehead ? Math.min(...last.slice(i).map((s) => s.f.palmPos?.y ?? 9)) : 9
+      return [
+        { ok: ramp(ctx.f.open, 0.45, 0.6), hint: 'Выпрями пальцы' },
+        { ok: ramp(-ctx.f.palm.up, 0.25, 0.45), hint: 'Поверни ладонь вниз' },
+        {
+          ok: forehead ? 1 : 0,
+          hint: 'Начни у лба, ладонь как козырёк',
+          target: { x: side(ctx) * 0.1, y: body.eyeY - 0.2, r: 0.15 },
+        },
+        {
+          ok: forehead && Math.abs(p.y - (body.chinY + 0.08)) <= 0.2 ? ramp(p.y - top, 0.25, 0.4) : 0,
+          hint: 'Теперь опусти ладонь под подбородок',
+          target: { x: side(ctx) * 0.15, y: body.chinY + 0.08, r: 0.15 },
+        },
+      ]
+    },
+  },
+
+  liubliu: {
+    id: 'liubliu',
+    word: 'Люблю',
+    how: 'Ладонь касается губ, как воздушный поцелуй, затем прижимается к груди',
+    kind: 'dynamic',
+    needsBody: true,
+    checks: (ctx) => {
+      const body = ctx.body!
+      const last = recent(ctx, 2500)
+      const i = last.findIndex((s) => s.f.tipPos && Math.hypot(s.f.tipPos.x, s.f.tipPos.y - body.mouthY) <= 0.3 && s.f.palm.toCamera <= -0.3)
+      const lips = i >= 0
+      const p = ctx.f.palmPos!
+      const chest = (x: HandFeatures) => !!x.palmPos && Math.hypot(x.palmPos.x, x.palmPos.y - (body.shoulderY + 0.4)) <= 0.27
+      // Ладонь лежит на груди, а не проходит мимо по пути вниз.
+      const tail = recent(ctx, 300)
+      const steady = lips && tail.length >= 2 && tail.every((x) => chest(x.f))
+      return [
+        { ok: ramp(ctx.f.open, 0.4, 0.55), hint: 'Раскрой ладонь' },
+        { ok: ramp(-ctx.f.palm.toCamera, 0.2, 0.5), hint: 'Поверни ладонь к себе' },
+        {
+          ok: lips ? 1 : 0,
+          hint: 'Начни с ладони у губ',
+          target: { x: 0, y: body.mouthY, r: 0.14 },
+        },
+        {
+          ok: lips ? ramp(Math.hypot(p.x, p.y - (body.shoulderY + 0.4)), 0.4, 0.25) : 0,
+          hint: 'Теперь прижми ладонь к груди',
+          target: { x: 0, y: body.shoulderY + 0.4, r: 0.2 },
+        },
+        { ok: steady ? 1 : 0, hint: 'Подержи ладонь на груди' },
+      ]
+    },
+  },
+
+  strashno: {
+    id: 'strashno',
+    word: 'Страшно',
+    how: 'Согнутые пальцы прижаты к груди, ладонь к себе',
+    kind: 'dynamic',
+    needsBody: true,
+    checks: (ctx) => {
+      const body = ctx.body!
+      const p = ctx.f.palmPos!
+      const chest = (x: HandFeatures) => !!x.palmPos && Math.hypot(x.palmPos.x, x.palmPos.y - (body.shoulderY + 0.2)) <= 0.3
+      // Рука лежит на груди, а не проходит мимо: последние 250 мс все кадры у груди.
+      const tail = recent(ctx, 250)
+      const steady = tail.length >= 2 && tail.every((x) => chest(x.f))
+      return [
+        { ok: ramp(ctx.f.open, 0.62, 0.45), hint: 'Согни пальцы, как будто сжимаешь сердце' },
+        { ok: ramp(ctx.f.open, 0.05, 0.15), hint: 'Не сжимай кулак, пальцы только согнуты' },
+        { ok: ramp(ctx.f.pointing.toCamera, -0.35, -0.1), hint: 'Пальцы смотрят вверх, не на себя' },
+        { ok: ramp(ctx.f.palm.up, -0.15, 0.15), hint: 'Ладонь на груди, пальцы согнуты вверх' },
+        { ok: ramp(-ctx.f.palm.toCamera, 0.1, 0.4), hint: 'Поверни ладонь к груди' },
+        {
+          ok: ramp(Math.hypot(p.x, p.y - (body.shoulderY + 0.2)), 0.4, 0.25),
+          hint: 'Прижми руку к груди',
+          target: { x: 0, y: body.shoulderY + 0.2, r: 0.18 },
+        },
+        { ok: steady ? 1 : 0, hint: 'Подержи руку на груди' },
+      ]
+    },
+  },
+
+  ia: {
+    id: 'ia',
+    word: 'Я',
+    how: 'Указательный палец показывает себе на грудь',
+    kind: 'static',
+    needsBody: true,
+    checks: (ctx) => {
+      const body = ctx.body!
+      const f = ctx.f
+      const p = f.palmPos!
+      return [
+        { ok: ramp(p.y - f.tipPos!.y, 0.05, 0.12), hint: 'Выпрями указательный палец' },
+        { ok: ramp(Math.max(f.ext.middle, f.ext.ring, f.ext.pinky), 0.5, 0.35), hint: 'Остальные пальцы согни' },
+        { ok: ramp(-f.pointing.toCamera, 0.1, 0.3), hint: 'Направь палец на себя' },
+        {
+          ok: ramp(Math.hypot(p.x, p.y - (body.shoulderY + 0.3)), 0.45, 0.3),
+          hint: 'Покажи пальцем себе на грудь',
+          target: { x: 0, y: body.shoulderY + 0.3, r: 0.18 },
+        },
+      ]
+    },
+  },
+
+  ty: {
+    id: 'ty',
+    word: 'Ты',
+    how: 'Указательный палец показывает на собеседника',
+    kind: 'static',
+    needsBody: true,
+    checks: (ctx) => {
+      const body = ctx.body!
+      const f = ctx.f
+      return [
+        { ok: ramp(f.ext.index, 0.45, 0.6), hint: 'Выпрями указательный палец' },
+        { ok: ramp(Math.max(f.ext.middle, f.ext.ring, f.ext.pinky), 0.4, 0.22), hint: 'Остальные пальцы согни в кулак' },
+        { ok: ramp(f.pointing.toCamera, 0.3, 0.5), hint: 'Направь палец на собеседника' },
+        {
+          ok: ramp(f.palmPos!.y, body.shoulderY + 0.9, body.shoulderY + 0.6),
+          hint: 'Подними руку до груди',
+          target: { x: side(ctx) * 0.2, y: body.shoulderY, r: 0.2 },
+        },
+      ]
+    },
+  },
+
+  ponimat: {
+    id: 'ponimat',
+    word: 'Понимаю',
+    how: 'Указательный палец касается виска',
+    kind: 'static',
+    needsBody: true,
+    checks: (ctx) => {
+      const body = ctx.body!
+      const f = ctx.f
+      const t = f.tipPos!
+      return [
+        { ok: ramp(f.ext.index, 0.45, 0.6), hint: 'Выпрями указательный палец' },
+        { ok: ramp(Math.max(f.ext.middle, f.ext.ring, f.ext.pinky), 0.45, 0.3), hint: 'Остальные пальцы согни' },
+        { ok: ramp(f.pointing.up, 0.45, 0.7), hint: 'Палец смотрит вверх' },
+        {
+          ok: ramp(Math.hypot(t.x - side(ctx) * 0.28, t.y - (body.eyeY + 0.08)), 0.3, 0.16),
+          hint: 'Коснись пальцем виска',
+          target: { x: side(ctx) * 0.28, y: body.eyeY + 0.08, r: 0.13 },
+        },
+      ]
+    },
+  },
 }
 
 export const ALL_SIGNS = Object.keys(SIGNS) as SignId[]
+
+/** Наборы для обучения: «Знакомство» из первой версии Ishara и домашний словарь семьи. */
+export const GROUPS: { id: string; kk: string; ru: string; signs: SignId[] }[] = [
+  { id: 'meet', kk: 'Танысу', ru: 'Знакомство', signs: ['privet', 'poka', 'spasibo', 'da', 'net', 'khorosho', 'otlichno', 'plokho'] },
+  { id: 'needs', kk: 'Күнделікті қажеттер', ru: 'Каждый день', signs: ['est', 'pit', 'spat', 'tualet', 'zuby', 'khvatit'] },
+  { id: 'family', kk: 'Отбасы және сезім', ru: 'Семья и чувства', signs: ['mama', 'papa', 'ia', 'ty', 'liubliu', 'strashno', 'ponimat'] },
+]

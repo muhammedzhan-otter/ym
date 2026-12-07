@@ -115,4 +115,9 @@ export const SHAPES = {
   ring: { curl: [0.55, 0.05, 0.08, 0.1], thumb: 'pinch' },
   /** Расслабленная опущенная кисть. */
   rest: { curl: [0.35, 0.4, 0.45, 0.5], thumb: 'open' },
+  // Домашний словарь
+  bunch: { curl: [0.5, 0.52, 0.56, 0.6], thumb: 'pinch' },
+  cup: { curl: [0.3, 0.3, 0.32, 0.34], thumb: 'open' },
+  claw: { curl: [0.48, 0.5, 0.53, 0.56], thumb: 'open' },
+  index: { curl: [0, 1, 1, 1], thumb: 'tucked' },
 } satisfies Record<string, Shape>
