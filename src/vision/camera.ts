@@ -1,3 +1,5 @@
+import { tr } from '../i18n.ts'
+
 export class CameraError extends Error {
   readonly hint: string
 
@@ -15,8 +17,8 @@ export async function startCamera(video: HTMLVideoElement): Promise<void> {
 
   if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
     throw new CameraError(
-      'Браузер не даёт доступ к камере',
-      'Открой приложение по https:// или через localhost',
+      tr('Браузер камераға рұқсат бермейді', 'Браузер не даёт доступ к камере'),
+      tr('Қосымшаны https:// немесе localhost арқылы аш', 'Открой приложение по https:// или через localhost'),
     )
   }
 
@@ -30,20 +32,20 @@ export async function startCamera(video: HTMLVideoElement): Promise<void> {
     const name = (err as DOMException).name
     if (name === 'NotAllowedError') {
       throw new CameraError(
-        'Нет разрешения на камеру',
-        'Разреши доступ к камере в адресной строке браузера и обнови страницу',
+        tr('Камераға рұқсат жоқ', 'Нет разрешения на камеру'),
+        tr('Браузердің мекенжай жолында камераға рұқсат беріп, бетті жаңарт', 'Разреши доступ к камере в адресной строке браузера и обнови страницу'),
       )
     }
     if (name === 'NotFoundError' || name === 'OverconstrainedError') {
-      throw new CameraError('Камера не найдена', 'Подключи веб-камеру и обнови страницу')
+      throw new CameraError(tr('Камера табылмады', 'Камера не найдена'), tr('Веб-камераны қосып, бетті жаңарт', 'Подключи веб-камеру и обнови страницу'))
     }
     if (name === 'NotReadableError') {
       throw new CameraError(
-        'Камера занята другим приложением',
-        'Закрой Zoom, Teams или другую вкладку с камерой и обнови страницу',
+        tr('Камераны басқа қосымша қолданып тұр', 'Камера занята другим приложением'),
+        tr('Zoom, Teams немесе камерасы бар басқа қойындыны жауып, бетті жаңарт', 'Закрой Zoom, Teams или другую вкладку с камерой и обнови страницу'),
       )
     }
-    throw new CameraError('Не удалось включить камеру', String(err))
+    throw new CameraError(tr('Камера қосылмады', 'Не удалось включить камеру'), String(err))
   }
 
   video.srcObject = stream

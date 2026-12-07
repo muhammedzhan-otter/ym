@@ -55,6 +55,8 @@ export class Engine {
   /** Показывает видео и скелет рук внутри указанного контейнера. */
   mount(container: HTMLElement) {
     container.prepend(this.video, this.overlay)
+    // Экран тем без плитки камеры: видео снималось со страницы, и браузер ставил его на паузу.
+    if (this.video.paused && (this.video.srcObject || this.video.src)) this.video.play().catch(() => {})
   }
 
   on(fn: (t: Tick) => void): () => void {

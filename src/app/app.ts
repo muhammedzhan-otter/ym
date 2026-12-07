@@ -3,7 +3,8 @@ import { Voice } from '../audio/voice.ts'
 import { Lobby } from '../ui/lobby.ts'
 import { Meeting, type Answer } from '../ui/meeting.ts'
 import { Results } from '../ui/results.ts'
-import { Training } from '../ui/training.ts'
+import { Topics } from '../ui/topics.ts'
+import { Training, type Group } from '../ui/training.ts'
 import { Engine } from './engine.ts'
 
 interface Screen {
@@ -11,7 +12,10 @@ interface Screen {
   destroy(): void
 }
 
-/** Переключает экраны: вход → обучение → встреча → итоги → снова встреча. */
+/**
+ * Переключает экраны: вход с проверкой камеры → темы → обучение по теме.
+ * После темы «Знакомство» встреча с Айгерим и итоги, после остальных снова темы.
+ */
 export class App {
   private engine = new Engine()
   private voice = new Voice()
@@ -24,11 +28,15 @@ export class App {
   }
 
   start() {
-    this.show(() => new Lobby(this.engine, this.voice, this.sfx, () => this.training()))
+    this.show(() => new Lobby(this.engine, this.voice, this.sfx, () => this.topics()))
   }
 
-  private training() {
-    this.show(() => new Training(this.engine, this.voice, this.sfx, () => this.meeting()))
+  private topics() {
+    this.show(() => new Topics((g) => this.training(g)))
+  }
+
+  private training(group: Group) {
+    this.show(() => new Training(this.engine, this.voice, this.sfx, group, () => (group.id === 'meet' ? this.meeting() : this.topics())))
   }
 
   private meeting() {
@@ -36,7 +44,7 @@ export class App {
   }
 
   private results(answers: Answer[], ms: number) {
-    this.show(() => new Results(this.engine, answers, ms, () => this.meeting()))
+    this.show(() => new Results(this.engine, answers, ms, () => this.meeting(), () => this.topics()))
   }
 
   /**

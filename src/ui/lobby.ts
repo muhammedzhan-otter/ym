@@ -1,16 +1,17 @@
 import type { Engine, Tick } from '../app/engine.ts'
 import type { Sfx } from '../audio/sfx.ts'
 import type { Voice } from '../audio/voice.ts'
-import { PARTNER_NAME, SCRIPT } from '../meeting/script.ts'
-import { SIGNS } from '../signs/catalog.ts'
+import { PARTNER_NAME } from '../meeting/script.ts'
+import { GROUPS } from '../signs/catalog.ts'
+import { countSigns, how, lang, tr, word } from '../i18n.ts'
 import { CameraError } from '../vision/camera.ts'
 import { KEY_MOMENT, SignDemo, THUMB_CROP } from '../demo/signDemo.ts'
-import { h, plural } from './dom.ts'
+import { h } from './dom.ts'
 import type { Hint } from '../meeting/coach.ts'
 import { HintBar } from './hintBar.ts'
 import { icon, type IconName } from './icons.ts'
 import { showState } from './state.ts'
-import { TRAINING } from './training.ts'
+import { langSwitch } from './topics.ts'
 
 /** Сколько держать руку в кадре, чтобы начать: случайное движение не считается. */
 const HOLD_MS = 1500
@@ -31,10 +32,10 @@ const SILHOUETTE = `<svg class="lobby__pose" viewBox="0 0 320 180" fill="none" a
 
 /** Что будет дальше: четыре коротких шага. */
 const STEPS: [string, string][] = [
-  ['Сядь перед камерой', 'Так, чтобы камера видела лицо, плечи и руки.'],
-  [`Повтори за ${PARTNER_NAME}`, 'Она покажет восемь жестов, а ты повторишь их, как в зеркале.'],
-  ['Ответь жестами', 'Потом встреча: она спрашивает, а ты отвечаешь жестами.'],
-  ['Поправь по подсказке', 'Если жест не выходит, внизу видео появится подсказка, что именно поправить.'],
+  [tr('Камера алдына отыр', 'Сядь перед камерой'), tr('Камера бетіңді, иығыңды және қолыңды көретіндей отыр.', 'Так, чтобы камера видела лицо, плечи и руки.')],
+  [tr('Тақырып таңда', 'Выбери тему'), tr('Танысу, күнделікті қажеттер немесе отбасы мен сезім.', 'Знакомство, каждый день или семья и чувства.')],
+  [tr('Айгерімнен кейін қайтала', `Повтори за ${PARTNER_NAME}`), tr('Ол ишараны көрсетеді, сен айнадағыдай қайталайсың.', 'Она показывает жест, а ты повторяешь его, как в зеркале.')],
+  [tr('Кеңес бойынша түзет', 'Поправь по подсказке'), tr('Ишара шықпаса, видеоның астында нені түзету керегі жазылады.', 'Если жест не выходит, внизу видео появится подсказка, что именно поправить.')],
 ]
 
 type StatusState = 'loading' | 'ready' | 'error'
@@ -79,9 +80,9 @@ export class Lobby {
     this.onEnter = onEnter
 
     this.button = h('button', { class: 'btn btn--primary btn--lg lobby__start', type: 'button' })
-    this.setButton(false, 'Включить камеру')
+    this.setButton(false, tr('Камераны қосу', 'Включить камеру'))
     this.status = h('p', { class: 'lobby__status', role: 'status', 'aria-live': 'polite' })
-    this.setStatus('loading', 'Загружаем распознавание…')
+    this.setStatus('loading', tr('Ишараны тану жүктеліп жатыр…', 'Загружаем распознавание…'))
 
     // Превью звонка: Айгерим машет «Привет», рядом плитка камеры с подсказкой, как сесть.
     const wave = new SignDemo('privet')
@@ -97,28 +98,28 @@ export class Lobby {
       h('div', { class: 'tile__label' }, h('span', { class: 'lobby__online', 'aria-hidden': true }), PARTNER_NAME),
     )
     const empty = h('div', { class: 'tile__empty lobby__empty' },
-      h('strong', {}, 'Здесь будет видео с твоей камеры'),
-      h('span', {}, 'Сядь так, чтобы в кадре были лицо, плечи и поднятая рука'),
+      h('strong', {}, tr('Мұнда камераңның видеосы шығады', 'Здесь будет видео с твоей камеры')),
+      h('span', {}, tr('Кадрда бетің, иығың және көтерілген қолың көрінетіндей отыр', 'Сядь так, чтобы в кадре были лицо, плечи и поднятая рука')),
     )
     empty.insertAdjacentHTML('afterbegin', SILHOUETTE)
     this.tile = h('div', { class: 'tile tile--self' },
       empty,
       this.hint.el,
-      h('div', { class: 'tile__label' }, 'Ты'),
+      h('div', { class: 'tile__label' }, tr('Сен', 'Ты')),
     )
 
     // Состояние проверки видно цветом и значком, экранному диктору его называет скрытый текст.
-    const check = (text: string) => h('li', { class: 'chip' }, text, h('span', { class: 'visually-hidden' }, ': пока нет'))
+    const check = (text: string) => h('li', { class: 'chip' }, text, h('span', { class: 'visually-hidden' }, tr(': әзірге жоқ', ': пока нет')))
     this.checks = {
-      camera: check('Камера включена'),
-      body: check('Видны лицо и плечи'),
-      hand: check('Видна рука'),
+      camera: check(tr('Камера қосулы', 'Камера включена')),
+      body: check(tr('Бет пен иық көрінеді', 'Видны лицо и плечи')),
+      hand: check(tr('Қол көрінеді', 'Видна рука')),
     }
     this.meter = h('i')
     this.meterBox = h('div', {
       class: 'calib__meter',
       role: 'progressbar',
-      'aria-label': 'Держи руку поднятой',
+      'aria-label': tr('Қолыңды көтеріп ұста', 'Держи руку поднятой'),
       'aria-valuemin': 0,
       'aria-valuemax': 100,
       'aria-valuenow': 0,
@@ -127,46 +128,46 @@ export class Lobby {
     this.calib = h('div', { class: 'calib' },
       h('span', { class: 'calib__icon', 'aria-hidden': true }, icon('hand')),
       h('div', { class: 'calib__text' },
-        h('p', { class: 'calib__lead' }, 'Перед началом проверим, что камера тебя видит'),
-        h('strong', { class: 'calib__title' }, 'Подними руку и подержи, чтобы начать'),
-        h('span', { class: 'calib__sub' }, `Сначала ${PARTNER_NAME} покажет жесты, а ты повторишь. Потом начнётся встреча.`),
+        h('p', { class: 'calib__lead' }, tr('Алдымен камера сені көре ме, тексерейік', 'Перед началом проверим, что камера тебя видит')),
+        h('strong', { class: 'calib__title' }, tr('Бастау үшін қолыңды көтеріп ұста', 'Подними руку и подержи, чтобы начать')),
+        h('span', { class: 'calib__sub' }, tr('Сосын тақырып таңдайсың, Айгерім ишараларды көрсетеді.', `Потом выберешь тему, и ${PARTNER_NAME} покажет жесты.`)),
       ),
-      h('ul', { class: 'checks', 'aria-label': 'Проверка камеры' }, this.checks.camera, this.checks.body, this.checks.hand),
+      h('ul', { class: 'checks', 'aria-label': tr('Камераны тексеру', 'Проверка камеры') }, this.checks.camera, this.checks.body, this.checks.hand),
       this.meterBox,
     )
-    this.preview = h('section', { class: 'lobby__preview', 'aria-label': 'Превью встречи' },
+    this.preview = h('section', { class: 'lobby__preview', 'aria-label': tr('Камераны тексеру', 'Проверка камеры') },
       h('div', { class: 'stage' }, partner, this.tile),
       this.calib,
     )
 
     const fact = (name: IconName, ...children: (Node | string)[]) =>
       h('li', { class: 'chip' }, icon(name), ...children)
-    const signs = TRAINING.length
-    const questions = SCRIPT.length
+    const signs = GROUPS.reduce((n, g) => n + g.signs.length, 0)
 
     this.el = h('section', { class: 'screen lobby' },
       h('header', { class: 'brand' },
         h('span', { class: 'brand__mark', 'aria-hidden': true }, icon('hand')),
         h('span', { class: 'brand__name' }, 'Ishara'),
-        h('span', { class: 'brand__tag' }, 'видеовстреча на языке жестов'),
+        h('span', { class: 'brand__tag' }, tr('үйдегі ым-ишара тілі', 'жестовый язык дома')),
+        langSwitch(),
       ),
       h('div', { class: 'lobby__hero' },
-        h('p', { class: 'overline lobby__overline' }, `Встреча с ${PARTNER_NAME}`),
+        h('p', { class: 'overline lobby__overline' }, tr('Саңырау баланың ата-анасына', 'Родителям глухого ребёнка')),
         h('h1', { class: 'display lobby__title' },
-          h('span', { class: 'lobby__title-line' }, 'Скажи «Привет»'), ' ',
-          h('span', { class: 'lobby__accent' }, 'рукой.'),
+          h('span', { class: 'lobby__title-line' }, tr('Балаңмен', 'Говори с ребёнком')), ' ',
+          h('span', { class: 'lobby__accent' }, tr('қолмен сөйлес.', 'руками.')),
         ),
-        h('p', { class: 'lobby__lead' }, `${PARTNER_NAME} покажет восемь жестов, а потом спросит, как у тебя дела. Отвечать будешь жестами.`),
-        h('ul', { class: 'lobby__facts', 'aria-label': 'Коротко о встрече' },
-          fact('hand', h('b', {}, String(signs)), ` ${plural(signs, 'жест', 'жеста', 'жестов')}`),
-          fact('chat', h('b', {}, String(questions)), ` ${plural(questions, 'вопрос', 'вопроса', 'вопросов')}`),
-          fact('clock', 'около ', h('b', {}, '5'), ' минут'),
+        h('p', { class: 'lobby__lead' }, tr(`Айгерім үйге керек ${signs} ишараны көрсетеді. Тамақ, ұйқы, ана, әке және «жақсы көремін». Сен камера алдында қайталайсың, ал бағдарлама нені түзету керегін айтады.`, `${PARTNER_NAME} покажет ${countSigns(signs)} для жизни дома. Еда, сон, мама, папа и «люблю». Ты повторяешь перед камерой, а программа подсказывает, что поправить.`)),
+        h('ul', { class: 'lobby__facts', 'aria-label': tr('Қысқаша', 'Коротко') },
+          fact('hand', h('b', {}, String(signs)), countSigns(signs).replace(/^\d+/, '')),
+          fact('list', h('b', {}, String(GROUPS.length)), tr(' тақырып', ' темы')),
+          fact('clock', ...(lang === 'kk' ? ['тақырыпқа ', h('b', {}, '5'), ' минуттай'] : ['около ', h('b', {}, '5'), ' минут на тему'])),
         ),
         h('div', { class: 'lobby__cta' }, this.button, this.status),
       ),
       this.preview,
       h('section', { class: 'lobby__how', 'aria-labelledby': 'lobby-how' },
-        h('h2', { id: 'lobby-how' }, 'Как это будет'),
+        h('h2', { id: 'lobby-how' }, tr('Қалай өтеді', 'Как это будет')),
         h('ol', { class: 'steps' },
           ...STEPS.map(([title, text], i) =>
             h('li', {},
@@ -178,11 +179,13 @@ export class Lobby {
       ),
       h('section', { class: 'dictionary', 'aria-labelledby': 'lobby-dict' },
         h('div', { class: 'dictionary__head' },
-          h('h2', { id: 'lobby-dict' }, 'Жесты этой встречи'),
-          h('p', { class: 'dictionary__note' }, 'Из словарей русского жестового языка, которым пользуются глухие в Казахстане.'),
+          h('h2', { id: 'lobby-dict' }, tr('Үйге арналған сөздік', 'Словарь для дома')),
+          h('p', { class: 'dictionary__note' }, tr('Қазақстандағы саңыраулар қолданатын ым-ишара тілінің сөздіктерінен.', 'Из словарей жестового языка, которым пользуются глухие в Казахстане.')),
         ),
-        h('ul', { class: 'dictionary__grid' },
-          ...TRAINING.map((id) => {
+        ...GROUPS.map((g) => h('div', { class: 'dictionary__group' },
+          h('h3', { class: 'dictionary__topic' }, tr(g.kk, g.ru), h('span', {}, countSigns(g.signs.length))),
+          h('ul', { class: 'dictionary__grid' },
+          ...g.signs.map((id) => {
             // Стоп-кадр в момент, где жест узнаётся лучше всего: восемь живых показов отвлекали бы.
             const demo = new SignDemo(id, THUMB_CROP)
             demo.seek(KEY_MOMENT[id])
@@ -192,23 +195,23 @@ export class Lobby {
             return h('li', { class: 'dict-card' },
               h('div', { class: 'dict-card__demo', 'aria-hidden': true }, demo.el),
               h('div', { class: 'dict-card__text' },
-                h('strong', { class: 'dict-card__word' }, SIGNS[id].word),
-                h('span', { class: 'dict-card__how' }, SIGNS[id].how),
+                h('strong', { class: 'dict-card__word' }, word(id)),
+                h('span', { class: 'dict-card__how' }, how(id)),
               ),
             )
           }),
-        ),
+        ))),
       ),
     )
 
     engine.loadModels((p) => {
-      if (!this.cameraError) this.setStatus('loading', `Загружаем распознавание: ${Math.round(p * 100)}%`)
+      if (!this.cameraError) this.setStatus('loading', tr(`Ишараны тану жүктеліп жатыр, ${Math.round(p * 100)}%`, `Загружаем распознавание: ${Math.round(p * 100)}%`))
     })
       .then(() => {
         this.modelsReady = true
-        if (!this.cameraError) this.setStatus('ready', 'Распознавание готово')
+        if (!this.cameraError) this.setStatus('ready', tr('Ишараны тану дайын', 'Распознавание готово'))
       })
-      .catch(() => this.setStatus('error', 'Не удалось загрузить распознавание. Обнови страницу.'))
+      .catch(() => this.setStatus('error', tr('Ишараны тану жүктелмеді. Бетті жаңарт.', 'Не удалось загрузить распознавание. Обнови страницу.')))
     this.button.addEventListener('click', () => this.start())
   }
 
@@ -216,7 +219,7 @@ export class Lobby {
     const li = this.checks[name]
     if (li.classList.contains('ok') === ok) return
     li.classList.toggle('ok', ok)
-    li.lastElementChild!.textContent = ok ? ': готово' : ': пока нет'
+    li.lastElementChild!.textContent = ok ? tr(': дайын', ': готово') : tr(': әзірге жоқ', ': пока нет')
   }
 
   private setButton(busy: boolean, text: string) {
@@ -236,19 +239,19 @@ export class Lobby {
     this.sfx.unlock()
     this.voice.unlock()
     this.button.disabled = true
-    this.setButton(true, 'Включаем камеру…')
+    this.setButton(true, tr('Камера қосылып жатыр…', 'Включаем камеру…'))
     if (this.cameraError) {
       this.cameraError = false
-      if (this.modelsReady) this.setStatus('ready', 'Распознавание готово')
-      else this.setStatus('loading', 'Загружаем распознавание…')
+      if (this.modelsReady) this.setStatus('ready', tr('Ишараны тану дайын', 'Распознавание готово'))
+      else this.setStatus('loading', tr('Ишараны тану жүктеліп жатыр…', 'Загружаем распознавание…'))
     }
     try {
       await this.engine.start()
     } catch (err) {
       this.cameraError = true
       this.button.disabled = false
-      this.setButton(false, 'Попробовать ещё раз')
-      this.setStatus('error', err instanceof CameraError ? `${err.message}. ${err.hint}.` : `Ошибка: ${String(err)}`)
+      this.setButton(false, tr('Қайта көру', 'Попробовать ещё раз'))
+      this.setStatus('error', err instanceof CameraError ? `${err.message}. ${err.hint}.` : tr(`Қате: ${String(err)}`, `Ошибка: ${String(err)}`))
       return
     }
     this.tile.querySelector('.tile__empty')?.remove()
@@ -273,8 +276,8 @@ export class Lobby {
     this.setCheck('hand', hand)
 
     let hint: Hint | null = null
-    if (!hand) hint = { kind: 'info', text: 'Подними руку в кадр' }
-    else if (!body) hint = { kind: 'info', text: 'Лучше отодвинься, чтобы было видно лицо и плечи' }
+    if (!hand) hint = { kind: 'info', text: tr('Қолыңды кадрға көтер', 'Подними руку в кадр') }
+    else if (!body) hint = { kind: 'info', text: tr('Бет пен иық көрінуі үшін сәл шегін', 'Лучше отодвинься, чтобы было видно лицо и плечи') }
     this.hint.show(hint)
 
     // Начать можно и без плеч в кадре: подсказка про посадку останется видна.

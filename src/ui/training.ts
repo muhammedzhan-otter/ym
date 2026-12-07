@@ -4,17 +4,22 @@ import { wait, type Voice } from '../audio/voice.ts'
 import { SignDemo } from '../demo/signDemo.ts'
 import { Coach } from '../meeting/coach.ts'
 import { PARTNER_NAME } from '../meeting/script.ts'
-import { SIGNS, type SignId } from '../signs/catalog.ts'
+import type { SignId } from '../signs/catalog.ts'
+import { countSigns, tr, word } from '../i18n.ts'
+import { LINES, PRAISE, stepLine, type Group } from '../meeting/lines.ts'
+import { markLearned } from '../app/progress.ts'
 import { SignRecognizer } from '../signs/recognizer.ts'
 import { Caption } from './caption.ts'
-import { h, plural } from './dom.ts'
+import { h } from './dom.ts'
 import { HintBar } from './hintBar.ts'
 import { icon } from './icons.ts'
 import { SignCard } from './signCard.ts'
 import { hintState, showState, tileStatus } from './state.ts'
 
-/** Порядок обучения: как жесты понадобятся во встрече. */
+/** Порядок обучения для встречи: как жесты понадобятся в разговоре. */
 export const TRAINING: SignId[] = ['privet', 'khorosho', 'otlichno', 'plokho', 'da', 'net', 'spasibo', 'poka']
+
+export type { Group } from '../meeting/lines.ts'
 
 /** Если жест не выходит, через это время идём дальше: потренироваться можно и во встрече. */
 const SIGN_TIMEOUT_MS = 30_000
@@ -43,9 +48,11 @@ export class Training {
   private stepLabel: HTMLElement
   /** Путь обучения: восемь жестов по именам, по одному пункту на жест из TRAINING. */
   private path: HTMLLIElement[]
+  private readonly signs: SignId[]
+  private readonly group: Group
   private card: SignCard | null = null
   private recognizer = new SignRecognizer()
-  private coach = new Coach(`Подними руку в кадр и повтори жест за ${PARTNER_NAME}`)
+  private coach = new Coach(tr('Қолыңды кадрға көтеріп, Айгерімнен кейін ишараны қайтала', `Подними руку в кадр и повтори жест за ${PARTNER_NAME}`))
   private target: { id: SignId; resolve: (ok: boolean) => void; started: number } | null = null
   private off: () => void
   private closed = false
@@ -53,21 +60,23 @@ export class Training {
   private readonly voice: Voice
   private readonly sfx: Sfx
 
-  constructor(engine: Engine, voice: Voice, sfx: Sfx, onDone: () => void) {
+  constructor(engine: Engine, voice: Voice, sfx: Sfx, group: Group, onDone: () => void) {
+    this.group = group
+    this.signs = group.id === 'meet' ? TRAINING : group.signs
     this.engine = engine
     this.voice = voice
     this.sfx = sfx
 
-    this.stepLabel = h('span', { class: 'topbar__step' }, `${TRAINING.length} ${plural(TRAINING.length, 'жест', 'жеста', 'жестов')}`)
-    this.path = TRAINING.map((id) => h('li', { title: SIGNS[id].word }, h('span', { class: 'training__path-word' }, SIGNS[id].word)))
-    this.selfTile = h('div', { class: 'tile tile--self' }, this.hint.el, tileStatus(), h('div', { class: 'tile__label' }, 'Ты'))
+    this.stepLabel = h('span', { class: 'topbar__step' }, countSigns(this.signs.length))
+    this.path = this.signs.map((id) => h('li', { title: word(id) }, h('span', { class: 'training__path-word' }, word(id))))
+    this.selfTile = h('div', { class: 'tile tile--self' }, this.hint.el, tileStatus(), h('div', { class: 'tile__label' }, tr('Сен', 'Ты')))
     this.partnerLabel = h('div', { class: 'tile__label' }, PARTNER_NAME)
     this.partnerTile = h('div', { class: 'tile tile--partner' }, this.demo.el, this.partnerLabel)
     this.cardBox = h('div', { class: 'training__card' })
     // Для тех, кто уже знает жесты или проходит второй раз: сразу к встрече. Тихая кнопка в шапке.
-    const skip = h('button', { class: 'btn btn--ghost training__skip', type: 'button', 'aria-label': 'Пропустить обучение' },
+    const skip = h('button', { class: 'btn btn--ghost training__skip', type: 'button', 'aria-label': tr('Үйренуді өткізу', 'Пропустить обучение') },
       icon('skip'),
-      h('span', {}, 'Пропустить', h('span', { class: 'training__skip-long' }, ' обучение')),
+      h('span', {}, tr('Өткізу', 'Пропустить'), h('span', { class: 'training__skip-long' }, tr('', ' обучение'))),
     )
     skip.addEventListener('click', () => {
       if (this.closed) return
@@ -77,9 +86,9 @@ export class Training {
 
     this.el = h('section', { class: 'screen call training' },
       h('header', { class: 'topbar training__top' },
-        h('h1', { class: 'topbar__title' }, 'Обучение'),
+        h('h1', { class: 'topbar__title' }, tr(group.kk, group.ru)),
         this.stepLabel,
-        h('ol', { class: 'training__path', 'aria-label': 'Жесты обучения' }, ...this.path),
+        h('ol', { class: 'training__path', 'aria-label': tr('Үйренетін ишаралар', 'Жесты обучения') }, ...this.path),
         skip,
       ),
       h('div', { class: 'stage' },
@@ -100,38 +109,40 @@ export class Training {
 
   private async run() {
     // Для разработки: ?from=spasibo начинает обучение с этого жеста.
-    const from = import.meta.env.DEV ? TRAINING.indexOf(new URLSearchParams(location.search).get('from') as SignId) : -1
+    const from = import.meta.env.DEV ? this.signs.indexOf(new URLSearchParams(location.search).get('from') as SignId) : -1
     // Пока Айгерим здоровается, первая карточка уже видна приглушённой: место под ней не прыгает.
-    this.showCard(TRAINING[Math.max(0, from)], true)
-    await this.say(`Привет! Я ${PARTNER_NAME}. Сначала выучим восемь жестов для нашей встречи.`)
-    for (const [i, id] of TRAINING.entries()) {
+    this.showCard(this.signs[Math.max(0, from)], true)
+    const lines = LINES[this.group.id]
+    await this.say(tr(...lines.intro))
+    for (const [i, id] of this.signs.entries()) {
       if (i < from) continue
       if (this.closed) return
-      this.stepLabel.textContent = `Жест ${i + 1} из ${TRAINING.length}`
+      this.stepLabel.textContent = tr(`${i + 1}/${this.signs.length} ишара`, `Жест ${i + 1} из ${this.signs.length}`)
       this.mark(i, 'now')
       this.showCard(id)
       this.demo.play(id)
-      this.partnerLabel.textContent = `${PARTNER_NAME} показывает`
-      await this.say(`Жест «${SIGNS[id].word}». Повтори за мной.`)
+      this.partnerLabel.textContent = tr('Айгерім көрсетіп тұр', `${PARTNER_NAME} показывает`)
+      await this.say(stepLine(id))
       const ok = await this.expect(id)
       if (this.closed) return
       this.mark(i, ok ? 'done' : 'missed')
       if (ok) {
         this.demo.figure.nod()
         this.card?.celebrate()
-        this.selfTile.dataset.said = SIGNS[id].word
+        markLearned(id)
+        this.selfTile.dataset.said = word(id)
         this.selfTile.classList.add('is-success')
-        await this.say(i === TRAINING.length - 1 ? 'Отлично!' : ['Получилось!', 'Отлично!', 'Здорово!'][i % 3])
+        await this.say(tr(...PRAISE[i === this.signs.length - 1 ? 1 : i % 3]))
         this.selfTile.classList.remove('is-success')
       } else {
-        await this.say('Ничего, потренируемся ещё во время встречи.')
+        await this.say(tr(...lines.missed))
       }
     }
     this.demo.stop()
     this.partnerLabel.textContent = PARTNER_NAME
-    this.stepLabel.textContent = 'Готово'
+    this.stepLabel.textContent = tr('Дайын', 'Готово')
     this.stepLabel.classList.add('is-done')
-    await this.say('Молодец! Теперь давай поговорим.')
+    await this.say(tr(...lines.end))
   }
 
   /**
@@ -150,8 +161,8 @@ export class Training {
     const card = new SignCard(id, {
       demo: false,
       wide: true,
-      badge: h('span', { class: 'chip chip--green training__done' }, icon('check'), 'Получилось'),
-      footer: h('p', { class: 'training__lead' }, icon('mirror'), `Смотри, как показывает ${PARTNER_NAME}, и повтори правой рукой, как в зеркале.`),
+      badge: h('span', { class: 'chip chip--green training__done' }, icon('check'), tr('Шықты', 'Получилось')),
+      footer: h('p', { class: 'training__lead' }, icon('mirror'), tr('Айгерімнің қалай көрсететінін қара да, оң қолыңмен айнадағыдай қайтала.', `Смотри, как показывает ${PARTNER_NAME}, и повтори правой рукой, как в зеркале.`)),
     })
     card.el.classList.toggle('is-muted', muted)
     this.card = card

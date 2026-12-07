@@ -1,9 +1,10 @@
 import type { Hint } from '../meeting/coach.ts'
 import { h } from './dom.ts'
 import { icon } from './icons.ts'
+import { lang, tr } from '../i18n.ts'
 
 /** Метка перед текстом подсказки. У служебных надписей («подними руку в кадр») метки нет. */
-const KICKER: Record<Hint['kind'], string> = { fix: 'Поправь', near: 'Другой жест', info: '' }
+const KICKER: Record<Hint['kind'], string> = { fix: tr('Түзет', 'Поправь'), near: tr('Басқа ишара', 'Другой жест'), info: '' }
 
 /**
  * Полоса подсказки внизу видео, цвета состояния: info синяя, fix и near янтарные.
@@ -48,10 +49,10 @@ export class HintBar {
     let kicker = KICKER[hint.kind]
     let sign = ''
     let body = hint.text
-    const near = hint.kind === 'near' ? /^Это жест («[^»]+»), а нужен (.+?)\.(?: (.+))?$/.exec(hint.text) : null
+    const near = hint.kind === 'near' ? (lang === 'kk' ? /^Бұл («[^»]+») ишарасы, ал керегі (.+?)\.(?: (.+))?$/ : /^Это жест («[^»]+»), а нужен (.+?)\.(?: (.+))?$/).exec(hint.text) : null
     const one = /^«([^»]+)»: (.+)$/.exec(hint.text)
     if (near) {
-      kicker = `Это ${near[1]}, а нужен ${near[2]}`
+      kicker = tr(`Бұл ${near[1]}, ал керегі ${near[2]}`, `Это ${near[1]}, а нужен ${near[2]}`)
       body = near[3] ?? ''
     } else if (one) {
       sign = one[1]

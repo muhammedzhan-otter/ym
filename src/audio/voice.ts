@@ -1,8 +1,15 @@
+import { lang } from '../i18n.ts'
+
 /*
- * Озвучка через встроенный синтез речи браузера: ничего не скачивается и работает офлайн.
+ * Русская озвучка через встроенный синтез речи браузера: ничего не скачивается и работает офлайн.
+ * Казахского голоса в браузерах обычно нет, поэтому казахские фразы записаны заранее голосом Piper
+ * (public/voice/kk, scripts/prerender-voice.py). Фразы без записи говорит казахский голос системы, если он есть.
  * Если голоса нет или браузер не разрешил звук, фраза просто показывается субтитрами,
  * а сценарий ждёт примерно столько, сколько заняла бы речь.
  */
+
+type Clips = Record<Speaker, Record<string, string>>
+const CLIPS_URL = `${import.meta.env.BASE_URL}voice/kk/`
 
 export type Speaker = 'partner' | 'user'
 
@@ -18,15 +25,26 @@ export class Voice {
   private stoppedAt = -Infinity
   private voices: SpeechSynthesisVoice[] = []
   private readonly synth = 'speechSynthesis' in window ? window.speechSynthesis : null
+  /** Один элемент на все записи: Safari разрешает звук элементу, который уже играл после клика. */
+  private readonly audio = new Audio()
+  private clips: Promise<Clips | null> | null = null
+  /** Чем закончить текущую запись, если её прервали. */
+  private finishClip: (() => void) | null = null
 
   constructor() {
+    if (lang === 'kk') {
+      this.clips = fetch(`${CLIPS_URL}manifest.json`)
+        .then((r) => (r.ok ? (r.json() as Promise<Clips>) : null))
+        .catch(() => null)
+    }
     if (!this.synth) return
-    const load = () => (this.voices = this.synth!.getVoices().filter((v) => v.lang.toLowerCase().startsWith('ru')))
+    const load = () => (this.voices = this.synth!.getVoices().filter((v) => v.lang.toLowerCase().startsWith(lang)))
     load()
     this.synth.addEventListener('voiceschanged', load)
   }
 
   private pick(who: Speaker): SpeechSynthesisVoice | undefined {
+    if (lang === 'kk') return this.voices[0]
     const names = who === 'partner' ? PARTNER_VOICES : USER_VOICES
     for (const name of names) {
       const v = this.voices.find((v) => v.name.includes(name))
@@ -36,8 +54,10 @@ export class Voice {
   }
 
   /** Произносит фразу и ждёт её окончания. Никогда не зависает дольше, чем заняла бы речь. */
-  say(text: string, who: Speaker): Promise<void> {
+  async say(text: string, who: Speaker): Promise<void> {
     const estimate = 700 + text.length * 65
+    const file = this.clips ? (await this.clips)?.[who][text] : undefined
+    if (file && this.enabled) return this.play(CLIPS_URL + file, estimate)
     const voice = this.pick(who)
     if (!this.synth || !this.enabled || !voice) return wait(estimate)
 
@@ -68,8 +88,38 @@ export class Voice {
     })
   }
 
-  /** Safari разрешает синтез речи только после действия человека: вызываем из обработчика клика. */
+  /** Готовая запись: ждём конца, при ошибке даём время прочитать субтитры. */
+  private play(src: string, estimate: number): Promise<void> {
+    this.finishClip?.()
+    return new Promise((resolve) => {
+      const a = this.audio
+      const done = () => {
+        clearTimeout(guard)
+        a.onended = a.onerror = null
+        if (this.finishClip === done) this.finishClip = null
+        resolve()
+      }
+      const guard = setTimeout(done, estimate + 4000)
+      this.finishClip = done
+      a.onended = done
+      a.onerror = () => {
+        clearTimeout(guard)
+        a.onended = a.onerror = null
+        setTimeout(done, estimate)
+      }
+      a.src = src
+      a.play().catch(() => {
+        if (this.finishClip === done) a.onerror?.(new Event('error'))
+      })
+    })
+  }
+
+  /** Safari разрешает звук и синтез речи только после действия человека: вызываем из обработчика клика. */
   unlock() {
+    if (lang === 'kk') {
+      this.audio.src = `${import.meta.env.BASE_URL}voice/silence.mp3`
+      this.audio.play().catch(() => {})
+    }
     if (!this.synth) return
     const u = new SpeechSynthesisUtterance(' ')
     u.volume = 0
@@ -77,6 +127,8 @@ export class Voice {
   }
 
   stop() {
+    this.audio.pause()
+    this.finishClip?.()
     this.synth?.cancel()
     this.stoppedAt = performance.now()
   }

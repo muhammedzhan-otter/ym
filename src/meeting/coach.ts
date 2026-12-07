@@ -1,6 +1,7 @@
-import { SIGNS, type SignId, type Target } from '../signs/catalog.ts'
+import { type SignId, type Target } from '../signs/catalog.ts'
 import type { RecognizerState, SignEval } from '../signs/recognizer.ts'
 import type { FrameFeatures } from '../vision/features.ts'
+import { loc, tr, word } from '../i18n.ts'
 
 /*
  * Режим «ошибка»: решает, какую одну подсказку показать прямо сейчас.
@@ -46,7 +47,7 @@ export class Coach {
   /** Служебная надпись, когда руки долго нет в кадре: на каждом экране своя. */
   private readonly noHandText: string
 
-  constructor(noHandText = 'Подними руку в кадр, чтобы ответить жестом') {
+  constructor(noHandText = tr('Ишарамен жауап беру үшін қолыңды кадрға көтер', 'Подними руку в кадр, чтобы ответить жестом')) {
     this.noHandText = noHandText
   }
 
@@ -91,25 +92,26 @@ export class Coach {
 
   private pick(t: number, f: FrameFeatures, state: RecognizerState, expect: SignId[]): Hint | null {
     if (state.needBody && t - this.lastBody > NO_BODY_MS && t - this.stepStart > NO_BODY_MS) {
-      return { kind: 'info', text: 'Отодвинься немного: для этого жеста нужно видеть лицо и плечи' }
+      return { kind: 'info', text: tr('Сәл шегін, бұл ишара үшін бет пен иық көрінуі керек', 'Отодвинься немного: для этого жеста нужно видеть лицо и плечи') }
     }
     if (!state.handVisible) {
       return t - this.lastHand > NO_HAND_MS ? { kind: 'info', text: this.noHandText } : null
     }
     const edge = f.hands.find((h) => h.screen.x < 0.06 || h.screen.x > 0.94 || h.screen.y > 0.94)
     // Это про посадку перед камерой, а не ошибка жеста: в «над чем поработать» не попадает.
-    if (edge) return { kind: 'info', text: 'Рука у края кадра, сдвинь её ближе к центру' }
+    if (edge) return { kind: 'info', text: tr('Қол кадрдың шетінде, оны ортаға жақындат', 'Рука у края кадра, сдвинь её ближе к центру') }
 
     const best = bestEval(state.evals)
-    const want = expect.map((id) => `«${SIGNS[id].word}»`).join(' или ')
+    const want = expect.map((id) => `«${word(id)}»`).join(tr(' немесе ', ' или '))
     if (this.near && t - this.near.t < NEAR_MS && !expect.includes(this.near.id)) {
-      const fix = best?.failed ? ` ${best.failed.hint}.` : ''
-      return { kind: 'near', text: `Это жест «${SIGNS[this.near.id].word}», а нужен ${want}.${fix}` }
+      const fix = best?.failed ? ` ${loc(best.failed.hint)}.` : ''
+      const seen = word(this.near.id)
+      return { kind: 'near', text: tr(`Бұл «${seen}» ишарасы, ал керегі ${want}.${fix}`, `Это жест «${seen}», а нужен ${want}.${fix}`) }
     }
     if (this.handSince === null || t - this.handSince < TRY_MS || !best?.failed) return null
-    const prefix = expect.length > 1 ? `«${SIGNS[best.id].word}»: ` : ''
+    const prefix = expect.length > 1 ? `«${word(best.id)}»: ` : ''
     const { target } = best.failed
-    return { kind: 'fix', text: prefix + best.failed.hint, guide: target && { target, from: best.palm } }
+    return { kind: 'fix', text: prefix + loc(best.failed.hint), guide: target && { target, from: best.palm } }
   }
 }
 

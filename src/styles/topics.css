@@ -1,0 +1,241 @@
+/* ---------- Язык: Қаз / Рус в шапке ---------- */
+
+.brand .lang {
+  margin-left: auto;
+}
+
+.lang {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: var(--r-pill);
+  background: var(--surface-1);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+
+.lang__btn {
+  min-width: 52px;
+  min-height: 36px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--text-2);
+  font: 600 var(--fs-small) / 1 var(--font-ui);
+  cursor: pointer;
+}
+
+.lang__btn:hover {
+  color: var(--text);
+}
+
+.lang__btn[aria-pressed='true'] {
+  background: var(--blue-solid);
+  color: #fff;
+}
+
+/* ---------- Словарь на входе: по темам ---------- */
+
+.dictionary__group + .dictionary__group {
+  margin-top: 28px;
+}
+
+.dictionary__topic {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-top: 20px;
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 650;
+}
+
+.dictionary__topic span {
+  color: var(--text-3);
+  font-family: var(--font-ui);
+  font-size: var(--fs-small);
+  font-weight: 500;
+}
+
+/* ---------- Темы ---------- */
+
+.topics {
+  display: grid;
+  gap: 32px;
+  align-content: start;
+}
+
+.topics .brand,
+.topics__head,
+.topics__grid {
+  width: 100%;
+  max-width: 1120px;
+  margin-inline: auto;
+}
+
+.topics__head {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  margin-top: 24px;
+  text-align: center;
+}
+
+.topics__head .overline {
+  color: var(--blue);
+}
+
+.topics__title {
+  font-size: clamp(32px, 3.6vw, 52px);
+  text-wrap: balance;
+}
+
+.topics__lead {
+  max-width: 36em;
+  color: var(--text-2);
+  font-size: var(--fs-lead);
+  line-height: 1.5;
+}
+
+.topics__grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  margin: 0 auto;
+  padding: 0;
+  list-style: none;
+}
+
+.topics__grid > li {
+  display: grid;
+}
+
+.topic {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-lg);
+  background: var(--surface-1);
+  box-shadow:
+    var(--shadow-card),
+    inset 0 0 0 1px var(--line);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    box-shadow 0.2s,
+    transform 0.2s var(--ease-out);
+}
+
+.topic:hover {
+  box-shadow:
+    var(--shadow-card),
+    inset 0 0 0 1px var(--blue-line);
+  transform: translateY(-2px);
+}
+
+.topic.is-done {
+  box-shadow:
+    var(--shadow-card),
+    inset 0 0 0 1px var(--green-line);
+}
+
+.topic__demo {
+  position: relative;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  background: var(--room);
+}
+
+.topic__body {
+  display: grid;
+  gap: 10px;
+  align-content: start;
+  padding: 16px 18px 4px;
+}
+
+.topic__title {
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+
+.topic__count {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-2);
+  font-size: var(--fs-small);
+}
+
+.topic__count .icon {
+  width: 18px;
+  height: 18px;
+  color: var(--green);
+}
+
+.topic__bar {
+  height: 6px;
+  overflow: hidden;
+  border-radius: var(--r-pill);
+  background: var(--surface-3);
+}
+
+.topic__bar i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--green-solid);
+}
+
+.topic__words {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.topic__words .chip {
+  font-size: var(--fs-label);
+}
+
+.topic__note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-3);
+  font-size: var(--fs-small);
+}
+
+.topic__note .icon {
+  width: 18px;
+  height: 18px;
+}
+
+.topic__go {
+  margin: 14px 18px 18px;
+  pointer-events: none;
+}
+
+/* ---------- Итоги: выйти к темам ---------- */
+
+.again__topics {
+  justify-self: start;
+}
+
+@media (max-width: 900px) {
+  .topics__grid {
+    grid-template-columns: minmax(0, 1fr);
+    max-width: 560px;
+  }
+
+  .brand__tag {
+    display: none;
+  }
+}

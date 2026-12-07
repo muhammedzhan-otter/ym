@@ -6,6 +6,7 @@ import './styles/lobby.css'
 import './styles/training.css'
 import './styles/meeting.css'
 import './styles/results.css'
+import './styles/topics.css'
 import { App } from './app/app.ts'
 
 new App(document.querySelector<HTMLElement>('#app')!).start()

@@ -1,6 +1,7 @@
 import type { Engine } from '../app/engine.ts'
 import type { Hint } from '../meeting/coach.ts'
 import { h } from './dom.ts'
+import { tr } from '../i18n.ts'
 
 /*
  * Цвет означает состояние, и он один и тот же везде: кольцо плитки, скелет руки,
@@ -46,6 +47,6 @@ export function hintState(hint: Hint | null): CallState {
 }
 
 /** Чип в правом верхнем углу плитки «Ты»: виден только в состоянии .is-turn. */
-export function tileStatus(text = 'Жду твой жест'): HTMLElement {
+export function tileStatus(text = tr('Ишараңды күтіп тұрмын', 'Жду твой жест')): HTMLElement {
   return h('div', { class: 'tile__status chip chip--blue', 'aria-hidden': true }, h('span', { class: 'chip__dot' }), text)
 }

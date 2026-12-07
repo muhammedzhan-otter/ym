@@ -2,6 +2,7 @@ import { PARTNER_NAME } from '../meeting/script.ts'
 import { Avatar } from './avatar.ts'
 import { h } from './dom.ts'
 import { icon } from './icons.ts'
+import { tr } from '../i18n.ts'
 
 /** Кадр лица Айгерим для круглого значка в субтитрах (координаты её SVG). */
 const FACE_CROP = '150 58 100 100'
@@ -43,7 +44,7 @@ export class Caption {
   }
 
   /** Перевод жеста человека: показываем словом в кавычках. */
-  user(word: string, label = 'Ты жестом:') {
+  user(word: string, label = tr('Сен ишарамен:', 'Ты жестом:')) {
     this.set('user', label, `«${word}»`)
   }
 

@@ -3,7 +3,8 @@ import type { Sfx } from '../audio/sfx.ts'
 import { wait, type Voice } from '../audio/voice.ts'
 import { Coach, bestEval } from '../meeting/coach.ts'
 import { PARTNER_NAME, SCRIPT, SKIP_LINE, STEP_TIMEOUT_MS } from '../meeting/script.ts'
-import { ALL_SIGNS, SIGNS, type SignId } from '../signs/catalog.ts'
+import { GROUPS, type SignId } from '../signs/catalog.ts'
+import { tr, word } from '../i18n.ts'
 import { SignRecognizer } from '../signs/recognizer.ts'
 import { SignDemo } from '../demo/signDemo.ts'
 import type { Mood } from './avatar.ts'
@@ -79,7 +80,7 @@ export class Meeting {
     this.timer = h('span', { class: 'num' }, '00:00')
     this.partnerLabel = h('div', { class: 'tile__label' }, PARTNER_NAME)
     this.partnerTile = h('div', { class: 'tile tile--partner' }, this.partner.el, this.partnerLabel)
-    this.selfTile = h('div', { class: 'tile tile--self' }, this.hint.el, tileStatus(), h('div', { class: 'tile__label' }, 'Ты'))
+    this.selfTile = h('div', { class: 'tile tile--self' }, this.hint.el, tileStatus(), h('div', { class: 'tile__label' }, tr('Сен', 'Ты')))
     this.answerTitle = h('div', { class: 'answer__title' })
     this.cardsBox = h('div', { class: 'answer__cards' })
 
@@ -87,12 +88,12 @@ export class Meeting {
       h('header', { class: 'topbar' },
         h('span', { class: 'meeting__head' },
           h('span', { class: 'topbar__rec', 'aria-hidden': true }),
-          h('h1', { class: 'topbar__title' }, `Встреча с ${PARTNER_NAME}`),
+          h('h1', { class: 'topbar__title' }, tr('Айгеріммен кездесу', `Встреча с ${PARTNER_NAME}`)),
         ),
         this.stepLabel,
         // Для экранного диктора хватает «Вопрос N из 5» в чипе рядом.
         h('span', { class: 'meeting__progress', 'aria-hidden': true }, ...this.segments),
-        h('span', { class: 'topbar__timer', title: 'Время встречи' }, icon('clock'), this.timer),
+        h('span', { class: 'topbar__timer', title: tr('Кездесу уақыты', 'Время встречи') }, icon('clock'), this.timer),
       ),
       h('div', { class: 'stage' }, this.partnerTile, this.selfTile),
       this.caption.el,
@@ -112,17 +113,17 @@ export class Meeting {
     const answers: Answer[] = []
     for (const [i, step] of SCRIPT.entries()) {
       if (this.closed) break
-      this.stepLabel.textContent = `Вопрос ${i + 1} из ${SCRIPT.length}`
+      this.stepLabel.textContent = tr(`${i + 1}/${SCRIPT.length} сұрақ`, `Вопрос ${i + 1} из ${SCRIPT.length}`)
       this.setSegment(i, 'listen')
       // Пока Айгерим спрашивает, варианты ответа уже видны, но приглушены: пустого места нет.
       this.showCards(step.expect)
-      this.setPhase('listen', 'Слушай собеседницу', step.expect.length > 1 ? 'Потом ответишь одним из этих жестов' : 'Потом ответишь этим жестом')
+      this.setPhase('listen', tr('Айгерімді тыңда', 'Слушай собеседницу'), step.expect.length > 1 ? tr('Сосын осы ишаралардың бірімен жауап бересің', 'Потом ответишь одним из этих жестов') : tr('Сосын осы ишарамен жауап бересің', 'Потом ответишь этим жестом'))
       await this.partnerSay(step.say, step.mood)
       if (this.closed) break
 
       const started = performance.now()
       for (const c of this.cards) c.el.classList.remove('is-muted')
-      this.setPhase('answer', step.expect.length > 1 ? 'Ответь одним из жестов' : 'Ответь жестом')
+      this.setPhase('answer', step.expect.length > 1 ? tr('Ишаралардың бірімен жауап бер', 'Ответь одним из жестов') : tr('Ишарамен жауап бер', 'Ответь жестом'))
       this.setSegment(i, 'answer')
       const sign = await this.listen(step.expect)
       answers.push({ question: step.say, expect: step.expect, sign, ms: performance.now() - started, fixes: this.coach.fixes, hints: [...this.coach.log] })
@@ -139,12 +140,12 @@ export class Meeting {
         // Кивает: жест понят. Ответит, когда прозвучит перевод.
         this.partner.figure.nod()
         this.cards.find((c) => c.id === sign)?.celebrate()
-        this.setPhase('done', `${PARTNER_NAME} поняла тебя`)
-        await this.userSay(SIGNS[sign].word)
+        this.setPhase('done', tr('Айгерім сені түсінді', `${PARTNER_NAME} поняла тебя`))
+        await this.userSay(word(sign))
         const react = step.react[sign]!
         await this.partnerSay(react.say, react.mood)
       } else {
-        this.setPhase('skip', 'Этот вопрос пропустим')
+        this.setPhase('skip', tr('Бұл сұрақты өткізіп жібереміз', 'Этот вопрос пропустим'))
         await this.partnerSay(SKIP_LINE, 'neutral')
       }
     }
@@ -222,7 +223,7 @@ export class Meeting {
     if (!l) return
     const t = features.timestamp
     const state = this.recognizer.update(features, l.expect)
-    const other = this.others.update(features, ALL_SIGNS.filter((id) => !l.expect.includes(id)))
+    const other = this.others.update(features, GROUPS[0].signs.filter((id) => !l.expect.includes(id)))
     if (other.recognized) this.coach.noticeOther(other.recognized, t)
 
     const hint = this.coach.update(t, features, state, l.expect)
@@ -238,8 +239,8 @@ export class Meeting {
     if (!state.recognized && !this.showingHow && waited > SHOW_HOW_MS) {
       this.showingHow = true
       this.partner.playAll(l.expect)
-      this.partnerLabel.textContent = `${PARTNER_NAME} показывает`
-      this.setPhase('show', `${PARTNER_NAME} показывает, как ответить. Повтори за ней`)
+      this.partnerLabel.textContent = tr('Айгерім көрсетіп тұр', `${PARTNER_NAME} показывает`)
+      this.setPhase('show', tr('Айгерім қалай жауап беру керегін көрсетіп тұр. Одан кейін қайтала', `${PARTNER_NAME} показывает, как ответить. Повтори за ней`))
     }
 
     if (state.recognized) {

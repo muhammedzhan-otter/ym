@@ -1,7 +1,8 @@
 import { SignDemo, THUMB_CROP } from '../demo/signDemo.ts'
 import { PARTNER_NAME } from '../meeting/script.ts'
-import { SIGNS, type SignId } from '../signs/catalog.ts'
+import { type SignId } from '../signs/catalog.ts'
 import { PASS, type SignEval } from '../signs/recognizer.ts'
+import { how, loc, tr, word } from '../i18n.ts'
 import { h } from './dom.ts'
 import { icon } from './icons.ts'
 
@@ -46,27 +47,26 @@ export class SignCard {
 
   constructor(id: SignId, { demo = true, wide = false, badge, footer }: SignCardOptions = {}) {
     this.id = id
-    const def = SIGNS[id]
-    this.bar = h('i')
-    this.meter = h('div', { class: 'sign-card__bar', role: 'progressbar', 'aria-label': 'Насколько похоже', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': 0 }, this.bar)
-    this.checks = h('ul', { class: 'sign-card__checks', 'aria-label': 'Условия жеста' })
+        this.bar = h('i')
+    this.meter = h('div', { class: 'sign-card__bar', role: 'progressbar', 'aria-label': tr('Қаншалықты ұқсас', 'Насколько похоже'), 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': 0 }, this.bar)
+    this.checks = h('ul', { class: 'sign-card__checks', 'aria-label': tr('Ишара шарттары', 'Условия жеста') })
     this.demo = demo ? new SignDemo(id, THUMB_CROP) : null
     this.el = h(
       'div',
       { class: wide ? 'sign-card sign-card--wide' : 'sign-card', 'data-sign': id },
       this.demo && h('div', { class: 'sign-card__demo' }, this.demo.el),
       h('div', { class: 'sign-card__body' },
-        h('div', { class: 'sign-card__word' }, h('span', { class: 'sign-card__name' }, def.word), badge),
-        h('div', { class: 'sign-card__how' }, def.how),
+        h('div', { class: 'sign-card__word' }, h('span', { class: 'sign-card__name' }, word(id)), badge),
+        h('div', { class: 'sign-card__how' }, how(id)),
         h('div', { class: 'sign-card__meter' },
-          h('span', { class: 'sign-card__meter-label', 'aria-hidden': true }, 'Насколько похоже'),
+          h('span', { class: 'sign-card__meter-label', 'aria-hidden': true }, tr('Қаншалықты ұқсас', 'Насколько похоже')),
           this.meter,
         ),
         this.checks,
         h('p', { class: 'sign-card__wait' },
           icon('hand'),
-          h('span', { class: 'sign-card__wait-listen' }, `Дослушай ${PARTNER_NAME}, потом покажи жест. Здесь будет видно, что получается и что поправить.`),
-          h('span', { class: 'sign-card__wait-turn' }, 'Подними руку в кадр: здесь будет видно, что уже получается и что поправить.'),
+          h('span', { class: 'sign-card__wait-listen' }, tr(`Айгерімді тыңдап бол, сосын ишараны көрсет. Осында не шығып жатқаны және нені түзету керегі көрінеді.`, `Дослушай ${PARTNER_NAME}, потом покажи жест. Здесь будет видно, что получается и что поправить.`)),
+          h('span', { class: 'sign-card__wait-turn' }, tr('Қолыңды кадрға көтер, осында не шығып жатқаны және нені түзету керегі көрінеді.', 'Подними руку в кадр: здесь будет видно, что уже получается и что поправить.')),
         ),
       ),
       footer,
@@ -108,9 +108,9 @@ export class SignCard {
     const seen = new Set<string>()
     const items = e.checks.filter((c) => !seen.has(c.hint) && seen.add(c.hint))
     // Подсказка на видео держится полторы секунды и может говорить не о первом невыполненном условии.
-    const fixing = fix === null ? -1 : items.findIndex((c) => c.ok < PASS && fix.includes(c.hint))
+    const fixing = fix === null ? -1 : items.findIndex((c) => c.ok < PASS && fix.includes(loc(c.hint)))
     const next = items.findIndex((c) => c.ok < PASS)
-    this.draw(items.map((c, i) => [c.hint, c.ok >= PASS ? 'ok' : i === fixing ? 'is-now' : fixing < 0 && i === next ? 'is-next' : '']))
+    this.draw(items.map((c, i) => [loc(c.hint), c.ok >= PASS ? 'ok' : i === fixing ? 'is-now' : fixing < 0 && i === next ? 'is-next' : '']))
   }
 
   /** Сразу убрать полосу и чек-лист, без удержания: карточка ушла на второй план. */
