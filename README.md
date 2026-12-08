@@ -20,6 +20,10 @@
 
 ## Как попробовать
 
+Готовая версия работает на сайте https://muhammedzhan-otter.github.io/ym/ в Chrome, Edge, Firefox и Safari. Русский интерфейс открывается по адресу https://muhammedzhan-otter.github.io/ym/?lang=ru.
+
+Чтобы запустить у себя, нужен Node.js 22 или новее.
+
 ```bash
 npm install
 npm run dev
