@@ -42,6 +42,20 @@ const USER_VOICES = ['Yuri', 'Pavel', 'Dmitri', 'Maxim']
 /** Пауза между cancel() и новой фразой, иначе Chrome её молча пропускает. */
 const STOP_GAP_MS = 250
 
+/**
+ * Текст для синтеза речи без знаков, которые голос читает вслух: русская Милена в macOS
+ * называет кавычки «» и „“ и обратную косую черту («Жест бэкслэш Привет бэкслэш»).
+ * Оставляем буквы, цифры и знаки, которые голос слышит как паузу. Субтитры не меняются.
+ */
+export function speakable(text: string): string {
+  return text
+    .replace(/[^\p{L}\p{M}\p{N}\s.,!?;:…—–()-]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/ (?=[.,!?;:…)])/g, '')
+    .replace(/\( /g, '(')
+    .trim()
+}
+
 export class Voice {
   enabled = true
   private stoppedAt = -Infinity
@@ -93,15 +107,16 @@ export class Voice {
     }
 
     // Синтез речи присылает начало каждого слова (не во всех браузерах): между ними идём по оценке.
+    const spoken = speakable(text)
     let anchor = 0
     let at = performance.now()
     let last = 0
-    const end = begin(text, who, () => (last = Math.max(last, Math.min(1, anchor + (performance.now() - at) / estimate))))
+    const end = begin(spoken, who, () => (last = Math.max(last, Math.min(1, anchor + (performance.now() - at) / estimate))))
     return new Promise<void>((resolve) => {
-      const u = new SpeechSynthesisUtterance(text)
+      const u = new SpeechSynthesisUtterance(spoken)
       u.onstart = () => (at = performance.now())
       u.onboundary = (e) => {
-        anchor = e.charIndex / Math.max(1, text.length)
+        anchor = e.charIndex / Math.max(1, spoken.length)
         at = performance.now()
       }
       u.voice = voice
