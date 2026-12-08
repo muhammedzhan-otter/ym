@@ -70,7 +70,7 @@ export class Topics {
     this.el = h('section', { class: 'screen topics' },
       h('header', { class: 'brand' },
         h('span', { class: 'brand__mark', 'aria-hidden': true }, icon('hand')),
-        h('span', { class: 'brand__name' }, 'Ishara'),
+        h('span', { class: 'brand__name' }, 'Ым'),
         h('span', { class: 'brand__tag' }, tr('үйдегі ым-ишара тілі', 'жестовый язык дома')),
         langSwitch(),
       ),
